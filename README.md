@@ -7,6 +7,8 @@ code; neither uses a browser, WebView, Electron or JavaScript.
 
 ## Download
 
+**macOS (Apple Silicon):** [Rusty Note 1.1.0 DMG and checksum](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.1.0). This build is not notarized; see [first launch](#macos).
+
 [Download the Windows portable release](https://github.com/mud-the-developer/rusty-note/releases/latest).
 Compare the zip's SHA256 with `SHA256SUMS.txt`, extract it and run `rusty-note.exe`.
 The executable is **unsigned**; SmartScreen may warn. Checksums verify integrity,
@@ -15,15 +17,23 @@ The zip includes the executable, this README, `LICENSE` and `THIRD_PARTY_NOTICES
 
 ## macOS
 
-**Install from the DMG** (macOS 12+, `arm64` for Apple Silicon): open the `.dmg`
-in Finder, drag **Rusty Note** onto **Applications**, eject the disk image, then
-launch the installed app. Open a `.md` with **⌘O** or Finder’s **Open With**.
-To uninstall, quit and move only the app to Trash. Notes and recovery drafts are
-stored separately.
+**Install on Apple Silicon (macOS 12 or later).** Download the `.dmg` and its
+`.dmg.sha256` file from the macOS release above. In their download folder, run
+`shasum -a 256 -c rusty-note-1.1.0-macos-arm64.dmg.sha256`; continue only if it
+reports `OK`. This checks the file, not the publisher. Open the DMG, drag **Rusty
+Note** to **Applications**, eject the image, then open the installed app once.
 
-**Signing:** This build is ad hoc signed. Its checksum verifies the file, not the
-publisher. It is not Developer ID signed or notarized: Gatekeeper can block a
-downloaded copy even though a locally built copy runs.
+**If macOS cannot verify the developer:** this build is ad hoc signed, not
+Developer ID signed or Apple-notarized. If you trust this download and choose to
+run it, go to **System Settings → Privacy & Security → Security**, find the entry
+for **Rusty Note**, choose **Open Anyway**, and confirm. On macOS 12, look under
+**System Preferences → Security & Privacy → General**. This exception is for
+Rusty Note only; leave Gatekeeper enabled. If macOS reports malware or damage,
+don’t open it. If a managed Mac does not offer an exception, contact your admin.
+[Apple’s guidance](https://support.apple.com/en-us/102445).
+
+Open notes with **⌘O** or Finder’s **Open With**. To uninstall, quit and move
+only the app to Trash. Your notes and recovery drafts stay where they are.
 
 To build the installer yourself, use Rust 1.95+ and Xcode Command Line Tools:
 
@@ -181,8 +191,8 @@ and brief real idle CPU/memory/paint observations. It never validates against us
 notes. Generated output remains in `target/` or `out/`.
 [Release validation](docs/v1-validation.md) · [Post-v1 plan](docs/v1-plan.md).
 
-Version tags rerun Cargo checks/build and publish the portable zip + SHA256SUMS.
-Normal non-v0 tags are stable; v0 and hyphenated tags are pre-releases. Downloaded
+Windows `v*` tags rerun Cargo checks/build and publish the portable zip + SHA256SUMS.
+Normal non-v0 Windows tags are stable; v0 and hyphenated Windows tags are pre-releases. Downloaded
 assets are checksum-checked separately; publication alone is not a runtime test.
 
 [Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md) ·

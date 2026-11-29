@@ -40,9 +40,9 @@ installation, change the default Markdown handler or touch a user's notes.
 Both checks passed for the local **1.1.0 arm64** DMG on macOS 27.2.1. The
 installed copy passed `codesign --verify --deep --strict`, but Gatekeeper's
 separate `spctl --assess --type execute` assessment **rejected** it (exit 3).
-A successful local install does not establish eligibility for downloaded public
-distribution. That requires a Developer ID signature and Apple notarization;
-no signing identity, notarization service or security-policy override was used.
+This release is distributed without notarization. The local install test did not
+exercise a downloaded app’s Gatekeeper prompt or grant an exception. See the
+[first-launch instructions](../README.md#macos) for the optional per-app approval.
 
 ## Local Apple Silicon check
 
