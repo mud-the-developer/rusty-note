@@ -32,7 +32,15 @@ done
 iconutil -c icns "$iconset" -o "$app/Contents/Resources/AppIcon.icns"
 /usr/bin/codesign --force --sign - "$app"
 /usr/bin/codesign --verify --strict "$app"
-archive="$out/rusty-note-$version-macos-$(uname -m).zip"
-rm -f "$archive"
-/usr/bin/ditto -c -k --keepParent "$app" "$archive"
-echo "Created $app and $archive"
+arch=$(/usr/bin/lipo -archs "$binary")
+case "$arch" in arm64|x86_64) ;; *) echo "Expected a single-architecture Mac binary, got: $arch" >&2; exit 1 ;; esac
+stem="rusty-note-$version-macos-$arch"
+mkdir "$tmp/volume"
+/usr/bin/ditto "$app" "$tmp/volume/Rusty Note.app"
+ln -s /Applications "$tmp/volume/Applications"
+/usr/bin/hdiutil create -quiet -fs HFS+ -format UDZO -volname 'Rusty Note' \
+  -srcfolder "$tmp/volume" "$tmp/$stem.dmg"
+/usr/bin/ditto -c -k --keepParent "$app" "$tmp/$stem.zip"
+(cd "$tmp" && /usr/bin/shasum -a 256 "$stem.dmg" > "$stem.dmg.sha256")
+mv "$tmp/$stem.dmg" "$tmp/$stem.dmg.sha256" "$tmp/$stem.zip" "$out/"
+printf 'Installer: %s.dmg\nChecksum:  %s.dmg.sha256\nPortable:  %s.zip\n' "$out/$stem" "$out/$stem" "$out/$stem"
