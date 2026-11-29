@@ -74,7 +74,15 @@ fn main() {
         std::process::exit(1);
     }
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
 fn main() {
-    eprintln!("The native UI currently targets Windows. The core layout/tests are portable.");
+    if let Err(error) = rusty_note::macos::run() {
+        eprintln!("Rusty Note: {error}");
+        std::process::exit(1);
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn main() {
+    eprintln!("The native UI requires Windows or macOS. The core layout/tests are portable.");
 }

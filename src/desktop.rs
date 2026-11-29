@@ -239,13 +239,7 @@ pub fn open_link(hwnd: HWND, url: &str) {
         );
     }
 }
-pub fn safe_link(url: &str) -> bool {
-    let value = url.to_ascii_lowercase();
-    !value.contains(['\0', '\r', '\n'])
-        && (value.starts_with("https://")
-            || value.starts_with("http://")
-            || value.starts_with("mailto:"))
-}
+pub use crate::viewer::safe_link;
 pub fn choose_markdown(hwnd: HWND) -> Option<PathBuf> {
     use windows::Win32::UI::Controls::Dialogs::*;
     unsafe {

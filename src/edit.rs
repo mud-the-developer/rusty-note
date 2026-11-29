@@ -7,6 +7,9 @@ use std::{
 
 pub const MAX_NOTE_BYTES: u64 = 2 * 1024 * 1024;
 pub fn read_note(path: &Path) -> io::Result<String> {
+    if !path.metadata()?.is_file() {
+        return Err(io::Error::other("Choose a regular Markdown file"));
+    }
     let mut text = String::new();
     fs::File::open(path)?
         .take(MAX_NOTE_BYTES + 1)
@@ -59,30 +62,60 @@ pub(crate) fn save_source(path: &Path, original: &str, saved: &str) -> io::Resul
         return Ok(false);
     }
     let backup = path.with_extension("md.bak");
-    let mut backup_file = fs::File::create(&backup)?;
-    backup_file.write_all(current.as_bytes())?;
-    backup_file.sync_all()?;
-    drop(backup_file);
-    let temporary = path.with_extension(format!("md.{}.tmp", std::process::id()));
-    let mut output = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temporary)?;
-    if let Err(error) = (|| {
-        output.write_all(saved.as_bytes())?;
-        output.sync_all()?;
-        drop(output);
+    #[cfg(unix)]
+    let permissions = Some(
+        OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .metadata()?
+            .permissions(),
+    );
+    #[cfg(not(unix))]
+    let permissions = None;
+    // Replace the backup entry rather than truncating a possibly linked file.
+    synced_replace(&backup, &current, None, || Ok(()))?;
+    synced_replace(path, saved, permissions, || {
         if read_note(path)? != original {
             return Err(io::Error::other(
                 "File changed during Save; replacement blocked",
             ));
         }
-        fs::rename(&temporary, path)
-    })() {
-        let _ = fs::remove_file(&temporary);
-        return Err(error);
-    }
+        Ok(())
+    })?;
     Ok(true)
+}
+
+fn synced_replace(
+    path: &Path,
+    text: &str,
+    permissions: Option<fs::Permissions>,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(format!(".{}.tmp", std::process::id()));
+    let tmp = Path::new(&tmp);
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(tmp)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions)?;
+        }
+        file.sync_all()?;
+        drop(file);
+        check()?;
+        fs::rename(tmp, path)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
 }
 #[derive(Debug)]
 pub struct EditBuffer {
@@ -204,6 +237,26 @@ mod tests {
         assert!(buffer.save().is_err());
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
         assert!(!path.with_extension("md.bak").exists());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[test]
+    fn private_note_stays_private_and_backup_links_are_replaced_not_followed() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let root = test_root("private-save");
+        let path = root.join("private.md");
+        fs::write(&path, "before").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let other = root.join("separate.md");
+        fs::write(&other, "untouched").unwrap();
+        let backup = path.with_extension("md.bak");
+        symlink(&other, &backup).unwrap();
+        save_source(&path, "before", "after").unwrap();
+        for p in [&path, &backup] {
+            assert_eq!(fs::metadata(p).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        assert_eq!(fs::read_to_string(other).unwrap(), "untouched");
+        assert_eq!(fs::read_to_string(backup).unwrap(), "before");
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

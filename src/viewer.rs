@@ -1,6 +1,14 @@
 //! Read-only Markdown sticker input. This module never writes source files.
 use crate::{edit::read_note, store::Note};
 use std::{io, path::Path, time::SystemTime};
+/// Only these external schemes may leave the application; Markdown is never a shell command.
+pub fn safe_link(url: &str) -> bool {
+    let value = url.to_ascii_lowercase();
+    !value.chars().any(char::is_control)
+        && (value.starts_with("https://")
+            || value.starts_with("http://")
+            || value.starts_with("mailto:"))
+}
 pub fn open(path: &Path) -> io::Result<(Note, String)> {
     let path = path.canonicalize()?;
     if !path

@@ -1,9 +1,9 @@
 # Rusty Note
 
-**Rusty Note v1.0.1** is a small, native **editable Markdown sticky note** for
-Windows 10/11 x64. Click rendered text to edit it in place, keep a note above other
-windows, check tasks and enlarge local images. No browser, WebView, Electron,
-JavaScript runtime or GPUI framework.
+**Rusty Note** is a native Markdown sticky note for **Windows and macOS**. Pin a
+note above other windows, edit its text and check off tasks. The original `.md`
+changes only when you save. Both apps use the same Rust document and storage
+code; neither uses a browser, WebView, Electron or JavaScript.
 
 ## Download
 
@@ -13,7 +13,42 @@ The executable is **unsigned**; SmartScreen may warn. Checksums verify integrity
 not publisher identity. No installer, autostart change or automatic updater.
 The zip includes the executable, this README, `LICENSE` and `THIRD_PARTY_NOTICES.txt`.
 
-## Use a sticky note
+## macOS
+
+Build on a Mac with Rust 1.95+ and Xcode Command Line Tools. The app targets
+macOS 12 or later; the local build produces a bundle for your Mac’s architecture.
+
+```sh
+cargo build --locked --release
+./scripts/package-macos.sh
+open "out/Rusty Note.app"
+```
+
+Open a `.md` with **⌘O** or Finder’s **Open With**. For a quick run without
+packaging, use `cargo run --locked -- path/to/note.md`. The macOS CI workflow
+also packages the app as a build artifact; the existing v1.0.1 GitHub Release is
+Windows-only. The Mac bundle is ad hoc signed, not Developer ID signed or notarized.
+
+- **⌘N** creates a note beside the current file, or in `~/Documents/Rusty Note`.
+  Click the pin to keep it on top, or the half-circle to switch light/dark paper.
+- **Double-click** a paragraph, heading or simple list item to edit its Markdown
+  in place. Other blocks stay rendered. **⌘E** opens the full source; **Esc**
+  returns to the preview. **⌘B / ⌘I** wrap selected text in Markdown markers.
+- Click a checkbox to change the draft. **⌘Z / ⇧⌘Z** undo/redo; **⌘S** saves with
+  a `.md.bak` backup. Closing or opening another file prompts on unsaved changes.
+  **⌘R** reloads from disk. A detected external change blocks Save.
+- **⌘F** opens native Find. Use **View** for text size. Local raster images are
+  embedded; tables display as text rows and Mermaid fences as code. Windows’
+  diagram renderer, enlarged image viewer and note library are not part of this port.
+- `--read-only` disables mutations; `--editor` starts in full source. Override the
+  new-note directory with `--notes-dir` or state location with `--state-file`.
+  Editable state and plaintext `inline-drafts/` live under
+  `~/Library/Application Support/Rusty Note/`. Completed edit checkpoints can be
+  recovered after restart; an unfinished input or composition can be lost.
+
+[macOS validation](docs/macos-validation.md)
+
+## Windows: use a sticky note
 
 ```powershell
 .\rusty-note.exe "C:\path\note.md"
@@ -60,7 +95,7 @@ External original changes refresh a clean view but never silently replace a dirt
 draft. **F5** reloads clean content; dirty work must first be saved/discarded.
 Click the colored status for complete error details.
 
-## Working copies and source safety
+## Windows: working copies and source safety
 
 Editing changes memory and an app-local recovery draft, **not the original per key**.
 A bounded 500 ms edit-triggered checkpoint keeps completed drafts recoverable after
@@ -77,7 +112,7 @@ be lost on a crash. Source/input companion publication is not one atomic transac
 inconsistent recovery is retained and visibly blocked, not guessed or overwritten.
 Power-loss, exotic filesystems and multi-instance coordination are not guaranteed.
 
-## Reader and advanced source modes
+## Windows: reader and advanced source modes
 
 ```powershell
 .\rusty-note.exe --read-only "C:\path\note.md"
@@ -91,7 +126,7 @@ That legacy mode has explicit Save and backups, not the inline draft checkpoint 
 Choose only one mode. `--inline-edit` remains an alias for the default editable mode.
 `--state-file PATH`, `--notes-dir PATH`, `--light` and `--reduced-motion` are also available.
 
-## Rendering and limits
+## Windows: rendering and limits
 
 The shared native renderer supports headings, bold/italic/strike/code, guarded
 web/mail links, lists/tasks, quotes, rules, aligned wrapping tables and bounded local
@@ -117,7 +152,7 @@ an official Rust edition. Production document measurement uses actual DirectWrit
 layouts. RichEdit owns native input/layout; exact renderer/fallback/DPI parity is
 not claimed. The icon and light/dark copper palette are embedded/shared.
 
-## Build and essential validation
+## Windows: build and essential validation
 
 Rust 1.99+, Windows MSVC tools and SDK:
 
