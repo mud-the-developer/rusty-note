@@ -1,0 +1,3 @@
+[env]
+# Match the AppKit bundle's minimum OS. Other targets do not use this variable.
+MACOSX_DEPLOYMENT_TARGET = "12.0"

@@ -9,13 +9,15 @@ pub mod inline;
 pub mod inline_projection;
 pub mod inline_session;
 pub mod layout;
+#[cfg(target_os = "macos")]
+pub mod macos;
 pub mod motion;
 pub mod notes;
 pub mod placement;
 #[cfg(windows)]
 pub mod prompt;
 pub mod store;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod theme;
 pub mod viewer;
 

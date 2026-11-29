@@ -563,21 +563,23 @@ fn session_lock_blocks_checkpoint_without_touching_source_or_unknown_lock() {
 
 #[test]
 fn source_editor_noop_and_normalizing_save_keep_existing_behavior() {
-    let (note, _) = setup("editor-compatibility", MIXED);
+    // Exercise mixed line endings regardless of Git's checkout conversion.
+    let mixed = MIXED.replace("\r\n", "\n").replacen('\n', "\r\n", 1);
+    let (note, _) = setup("editor-compatibility", &mixed);
     let mut editor = EditBuffer::open(&note).unwrap();
     assert_eq!(editor.text, MIXED.replace("\r\n", "\n"));
     assert!(!editor.dirty());
     editor.save().unwrap();
-    assert_source(&note, MIXED);
+    assert_source(&note, &mixed);
     assert!(!note.with_extension("md.bak").exists());
     editor.text.push_str("\nMore\n");
     editor.save().unwrap();
     let expected = format!("{}\nMore\n", MIXED.replace("\r\n", "\n")).replace('\n', "\r\n");
     assert_source(&note, &expected);
-    assert_source(&note.with_extension("md.bak"), MIXED);
+    assert_source(&note.with_extension("md.bak"), &mixed);
     assert!(!editor.dirty());
     editor.save().unwrap();
-    assert_source(&note.with_extension("md.bak"), MIXED);
+    assert_source(&note.with_extension("md.bak"), &mixed);
     fs::write(&note, "external").unwrap();
     assert!(editor.save().is_err()); // even a no-op Save checks external changes
     assert_source(&note, "external");

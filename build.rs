@@ -1,6 +1,10 @@
 use std::{env, fs, path::PathBuf, process::Command};
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        build_appkit();
+        return;
+    }
     println!("cargo:rerun-if-changed=assets/rusty-note.rc");
     println!("cargo:rerun-if-changed=assets/rusty-note.ico");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
@@ -28,4 +32,61 @@ fn main() {
         .expect("Could not start the Windows resource compiler");
     assert!(status.success(), "Could not compile the Rusty Note icon");
     println!("cargo:rustc-link-arg-bin=rusty-note={}", resource.display());
+}
+
+fn build_appkit() {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let arch = match env::var("CARGO_CFG_TARGET_ARCH").unwrap().as_str() {
+        "aarch64" => "arm64",
+        "x86_64" => "x86_64",
+        other => panic!("Unsupported macOS architecture: {other}"),
+    };
+    println!("cargo:rerun-if-changed=macos");
+    println!("cargo:rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
+    let min = env::var("MACOSX_DEPLOYMENT_TARGET").unwrap_or_else(|_| "12.0".into());
+    let mut archive = Command::new("xcrun");
+    archive
+        .args(["libtool", "-static", "-o"])
+        .arg(out.join("libnote_ui.a"));
+    for unit in ["App", "Preview"] {
+        let object = out.join(format!("{unit}.o"));
+        let status = Command::new("xcrun")
+            .args([
+                "--sdk",
+                "macosx",
+                "clang",
+                "-fobjc-arc",
+                "-O2",
+                "-Wall",
+                "-Werror",
+                "-arch",
+                arch,
+            ])
+            .arg(format!("-mmacosx-version-min={min}"))
+            .arg("-c")
+            .arg(format!("macos/{unit}.m"))
+            .arg("-o")
+            .arg(&object)
+            .status()
+            .expect("Install the Xcode Command Line Tools to build the AppKit UI");
+        assert!(status.success(), "Could not compile macos/{unit}.m");
+        archive.arg(object);
+    }
+    assert!(
+        archive
+            .status()
+            .expect("Could not run Apple libtool")
+            .success()
+    );
+    println!("cargo:rustc-link-search=native={}", out.display());
+    println!("cargo:rustc-link-lib=static=note_ui");
+    for framework in [
+        "AppKit",
+        "Foundation",
+        "ImageIO",
+        "CoreGraphics",
+        "UniformTypeIdentifiers",
+    ] {
+        println!("cargo:rustc-link-lib=framework={framework}");
+    }
 }

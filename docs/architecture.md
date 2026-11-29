@@ -1,10 +1,30 @@
 # Native desktop architecture
 
-Rust + Win32 + Direct2D/DirectWrite, with pinned third-party `gpui-pretext` 0.6.2
-and pulldown-cmark. No browser/WebView/JS/GPUI runtime, application async runtime
-or unbounded render loop.
+The native Windows and macOS frontends share the Rust Markdown parser, bounded
+source/draft storage and palette. Neither embeds a browser, JavaScript runtime
+or application render loop.
 
-## Rendering
+## macOS
+
+`src/macos.rs` owns document identity, byte ranges, recovery and explicit Save.
+`macos/App.m` owns the AppKit event loop and native text input. A synchronous,
+main-thread C boundary exchanges UTF-8 JSON with a single Rust model. Preview
+runs carry UTF-16 ranges for TextKit; only the edited source range returns to
+Rust. `macos/Preview.m` builds attributed text without converting to HTML.
+TextKit measures and wraps with actual system fonts. Images use ImageIO with
+path containment, file size, pixel and count limits; no remote resource fetch.
+
+An edit schedules a one-shot checkpoint, not a periodic source save. Completed
+source edits and task changes use `inline_session` and the shared conflict-aware
+commit path. Native composition and rejected text remain in the editor and block
+Save; they are not crash-durable. Unix saves preserve POSIX permission bits and
+replace the backup directory entry rather than following a backup symlink. ACLs,
+extended attributes and competing non-cooperating writers are not guaranteed.
+
+## Windows rendering
+
+Win32, Direct2D/DirectWrite and the pinned third-party `gpui-pretext` 0.6.2 power
+the Windows UI described in the following sections.
 
 `document` emits styled UTF-8 ranges, structural lists, table cells, code, rules
 and local image descriptors. Raw HTML stays literal. The production font adapter

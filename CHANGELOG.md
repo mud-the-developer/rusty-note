@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased — native macOS port
+
+- Add an AppKit sticky note with block/source editing, tasks, pinning, native Find,
+  warm themes and explicit Save. Share Markdown, recovery and conflict handling
+  with Windows. No WebView or new crate dependencies.
+- Build a Finder `.app` and architecture-specific zip. Add macOS CI alongside
+  the existing Windows checks and keep published Windows releases unchanged.
+
 ## 1.0.1 — first published editable native Markdown sticky notes
 
 The unpublished `v1.0.0` tag stopped at a Windows CI fixture test that assumed LF
