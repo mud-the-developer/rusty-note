@@ -15,19 +15,30 @@ The zip includes the executable, this README, `LICENSE` and `THIRD_PARTY_NOTICES
 
 ## macOS
 
-Build on a Mac with Rust 1.95+ and Xcode Command Line Tools. The app targets
-macOS 12 or later; the local build produces a bundle for your Mac’s architecture.
+**Install from the DMG** (macOS 12+, `arm64` for Apple Silicon): open the `.dmg`
+in Finder, drag **Rusty Note** onto **Applications**, eject the disk image, then
+launch the installed app. Open a `.md` with **⌘O** or Finder’s **Open With**.
+To uninstall, quit and move only the app to Trash. Notes and recovery drafts are
+stored separately.
+
+**Signing:** This build is ad hoc signed. Its checksum verifies the file, not the
+publisher. It is not Developer ID signed or notarized: Gatekeeper can block a
+downloaded copy even though a locally built copy runs.
+
+To build the installer yourself, use Rust 1.95+ and Xcode Command Line Tools:
 
 ```sh
 cargo build --locked --release
 ./scripts/package-macos.sh
-open "out/Rusty Note.app"
+cd out
+shasum -a 256 -c rusty-note-1.1.0-macos-arm64.dmg.sha256
+open rusty-note-1.1.0-macos-arm64.dmg
 ```
 
-Open a `.md` with **⌘O** or Finder’s **Open With**. For a quick run without
-packaging, use `cargo run --locked -- path/to/note.md`. The macOS CI workflow
-also packages the app as a build artifact; the existing v1.0.1 GitHub Release is
-Windows-only. The Mac bundle is ad hoc signed, not Developer ID signed or notarized.
+The build names the DMG and portable zip for the executable’s architecture.
+The macOS CI workflow collects them and the DMG checksum as artifacts; the
+published v1.0.1 GitHub Release is Windows-only. For development without an
+install, run `cargo run --locked -- path/to/note.md`.
 
 - **⌘N** creates a note beside the current file, or in `~/Documents/Rusty Note`.
   Click the pin to keep it on top, or the half-circle to switch light/dark paper.

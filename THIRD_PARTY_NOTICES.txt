@@ -1,11 +1,11 @@
-THIRD-PARTY NOTICES - Rusty Note 1.0.1
+THIRD-PARTY NOTICES - Rusty Note 1.1.0
 
 Inventory: Cargo.lock non-development Windows x64 dependency graph, including
 build-time dependencies conservatively. The main project license is in LICENSE.
 Declared SPDX expressions are upstream metadata, not a new licensing grant.
 Upstream license, copyright and notice files follow. Identical texts are included
 once and referenced by section; all license files found for each package are listed.
-Cargo.lock SHA256: 08a0226ba086a24086191d27cc1e4fd24eabcb0f70f91b352692f77a9ccbe33d
+Cargo.lock SHA256: 33dbdd3c72ce7d587d97d3cd8faea51d339723fe1ad5cafbd758b9a1291433aa
 
 aho-corasick 1.1.5
   Declared license: Unlicense OR MIT

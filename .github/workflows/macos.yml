@@ -6,19 +6,25 @@ jobs:
   native:
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
+          toolchain: stable
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked --release
-      - name: Package Finder app and host-architecture zip
+      - name: Package the Finder installer and portable zip
         run: bash scripts/package-macos.sh
-      - uses: actions/upload-artifact@v4
+      - name: Verify DMG install and run after eject
+        run: bash scripts/validate-macos-install.sh out/rusty-note-*-macos-*.dmg
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: rusty-note-macos-${{ runner.arch }}
-          path: out/rusty-note-*-macos-*.zip
+          path: |
+            out/rusty-note-*-macos-*.dmg
+            out/rusty-note-*-macos-*.dmg.sha256
+            out/rusty-note-*-macos-*.zip
           if-no-files-found: error
           retention-days: 14

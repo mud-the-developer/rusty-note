@@ -17,6 +17,33 @@ and 340 points in both themes, prints a one-second idle sample, and checks that
 all four PNGs exist, the copy is unchanged and no backup or draft was created.
 The captures use the app's own view hierarchy, not a screenshot of the desktop.
 
+## Install the packaged artifact
+
+```sh
+./scripts/validate-macos-install.sh out/rusty-note-1.1.0-macos-arm64.dmg
+# On a logged-in desktop with an existing ~/Applications folder:
+./scripts/validate-macos-install.sh out/rusty-note-1.1.0-macos-arm64.dmg --user-install
+```
+
+The headless check verifies the adjacent SHA-256 file and the DMG's internal
+checksum, mounts it read-only and checks the `/Applications` shortcut. It copies
+the app to a fresh directory, ejects the image, verifies the installed signature,
+metadata, icon and notices, runs `--help`, then removes only its test installation.
+CI runs this version; no Finder session or administrator account is needed.
+
+The `--user-install` check copies the app under a unique `~/Applications/`
+subdirectory instead. **After eject**, it uses Launch Services to deliver a
+fixture `.md` to that copy, verifies the captured window and selected path, then
+checks that both source fixtures are unchanged. It does not replace an existing
+installation, change the default Markdown handler or touch a user's notes.
+
+Both checks passed for the local **1.1.0 arm64** DMG on macOS 27.2.1. The
+installed copy passed `codesign --verify --deep --strict`, but Gatekeeper's
+separate `spctl --assess --type execute` assessment **rejected** it (exit 3).
+A successful local install does not establish eligibility for downloaded public
+distribution. That requires a Developer ID signature and Apple notarization;
+no signing identity, notarization service or security-policy override was used.
+
 ## Local Apple Silicon check
 
 On macOS 27.2.1 arm64 with Rust 1.95.0, formatting, the Rust tests and a release
