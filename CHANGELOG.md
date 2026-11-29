@@ -1,13 +1,14 @@
 # Changelog
 
-## 1.1.0 — native macOS port (not yet published)
+## 1.1.0 — native macOS port
 
 - Add an AppKit sticky note with block/source editing, tasks, pinning, native Find,
   warm themes and explicit Save. Share Markdown, recovery and conflict handling
   with Windows. No WebView or new crate dependencies.
 - Package the Finder `.app` in a drag-to-Applications DMG with a SHA-256 sidecar;
   keep the portable zip as an alternative. Test copying, ejecting, launching the
-  installed app and removing the test copy. Published Windows releases are unchanged.
+  installed app and removing the test copy. The [Apple Silicon release](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.1.0)
+  is ad hoc signed, not notarized. Published Windows releases are unchanged.
 
 ## 1.0.1 — first published editable native Markdown sticky notes
 
