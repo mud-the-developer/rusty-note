@@ -58,6 +58,8 @@ pub struct State {
     pub light: bool,
     pub selected: Option<PathBuf>,
     pub notes_dir: Option<PathBuf>,
+    pub tree_root: Option<PathBuf>,
+    pub sidebar_open: bool,
     pub scroll: f32,
     pub zoom: f32,
     pub inline_draft: Option<crate::inline_session::Reference>,
@@ -73,6 +75,8 @@ impl Default for State {
             light: false,
             selected: None,
             notes_dir: None,
+            tree_root: None,
+            sidebar_open: true,
             scroll: 0.0,
             zoom: 1.0,
             inline_draft: None,
@@ -170,6 +174,8 @@ mod tests {
         assert!(state.pinned);
         assert_eq!(state.scroll, 0.0);
         assert_eq!(state.zoom, 1.0);
+        assert!(state.sidebar_open);
+        assert!(state.tree_root.is_none());
     }
     #[test]
     fn reading_position_round_trips_without_changing_old_state_defaults() {
@@ -179,6 +185,8 @@ mod tests {
             scroll: 420.0,
             zoom: 1.4,
             selected: Some(PathBuf::from("view.md")),
+            tree_root: Some(PathBuf::from("workspace")),
+            sidebar_open: false,
             ..Default::default()
         };
         state.save(&path).unwrap();
@@ -186,6 +194,8 @@ mod tests {
         assert_eq!(loaded.scroll, 420.0);
         assert_eq!(loaded.zoom, 1.4);
         assert_eq!(loaded.selected, state.selected);
+        assert_eq!(loaded.tree_root, state.tree_root);
+        assert!(!loaded.sidebar_open);
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

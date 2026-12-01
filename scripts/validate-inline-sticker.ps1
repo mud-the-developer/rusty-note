@@ -6,7 +6,7 @@ $out=Join-Path $root ('target/v1-m2-main/validation-'+[Guid]::NewGuid().ToString
 New-Item -ItemType Directory -Force $out|Out-Null
 $fixture=Join-Path $root 'tests/fixtures/inline-sticker.md'
 $fixtureHash=(Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash
-$iconHash=(Get-FileHash -LiteralPath (Join-Path $root 'icon.png') -Algorithm SHA256).Hash
+$iconHash=(Get-FileHash -LiteralPath (Join-Path $root 'assets/icon-source.png') -Algorithm SHA256).Hash
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;
@@ -23,6 +23,9 @@ public static class InlineStickerProbe {
  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int z,uint f);
  [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
  [StructLayout(LayoutKind.Sequential)] public struct RECT{public int L,T,R,B;}
+ [StructLayout(LayoutKind.Sequential)] public struct POINT{public int X,Y;}
+ [DllImport("user32.dll")] static extern bool ClientToScreen(IntPtr h,ref POINT p);
+ public static POINT ClientOrigin(IntPtr h){var p=new POINT();if(!ClientToScreen(h,ref p))throw new InvalidOperationException("Owned client origin unavailable");return p;}
  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
  [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint f);
  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -42,19 +45,49 @@ function Send([IntPtr]$h,[uint32]$m,[long]$w=0,[long]$l=0){
 function Message([uint32]$m,[long]$w=0,[long]$l=0){Send $script:hwnd $m $w $l}
 function ReadSource([string]$path){return [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($path))}
 function Metrics([string]$label){
- Message 0x8001
+ # A shell dialog can hide before its modal owner callback returns. A reentrant
+ # metrics request then has no reply; never accept the preceding action's JSON.
+ [IO.File]::Delete($script:metrics)
+ $deadline=[Diagnostics.Stopwatch]::StartNew()
+ do{
+  Message 0x8001
+  if([IO.File]::Exists($script:metrics)){break}
+  Start-Sleep -Milliseconds 25
+ }while($deadline.ElapsedMilliseconds -lt 3000)
+ if(![IO.File]::Exists($script:metrics)){throw "No fresh metrics from the owned window: $label"}
  $text=[IO.File]::ReadAllText($script:metrics)
  [IO.File]::WriteAllText((Join-Path $case ($label+'.json')),$text)
  return $text|ConvertFrom-Json
 }
-function Capture([string]$label){
- $r=New-Object InlineStickerProbe+RECT
- if(![InlineStickerProbe]::GetWindowRect($script:hwnd,[ref]$r)){throw 'Owned window missing'}
- $bitmap=New-Object Drawing.Bitmap ($r.R-$r.L),($r.B-$r.T)
+function Capture([string]$label,[IntPtr]$image=[IntPtr]::Zero){
+ $origin=[InlineStickerProbe]::ClientOrigin($script:hwnd)
+ $popup=$image -ne [IntPtr]::Zero
+ if($popup -and $image -ne [InlineStickerProbe]::Find($script:p.Id,'RustyNote.Image')){throw 'Image capture is not the owned popup'}
+ $ext=if($popup){'image.bmp'}else{'canvas.bmp'}
+ $canvas=[IO.Path]::ChangeExtension($script:metrics,$ext)
+ [IO.File]::Delete($canvas)
+ Message 0x8021 6 ([int]$popup)
+ if(![IO.File]::Exists($canvas)){throw "Owned Direct2D canvas missing: $label"}
+ $bitmap=[Drawing.Bitmap]::new($canvas)
  try{
-  $g=[Drawing.Graphics]::FromImage($bitmap);$dc=$g.GetHdc()
-  try{if(![InlineStickerProbe]::PrintWindow($script:hwnd,$dc,2)){throw 'Owned capture failed'}}finally{$g.ReleaseHdc($dc);$g.Dispose()}
   $bitmap.Save((Join-Path $case ($label+'-parent.png')),[Drawing.Imaging.ImageFormat]::Png)
+  if($popup){$bitmap.Save((Join-Path $case ($label+'.png')),[Drawing.Imaging.ImageFormat]::Png);return}
+  # The Direct2D client and its native child HWNDs paint separately.
+  foreach($controlId in 102,100){
+   $control=[InlineStickerProbe]::GetDlgItem($script:hwnd,$controlId)
+   if($control -eq [IntPtr]::Zero -or ![InlineStickerProbe]::IsWindowVisible($control)){continue}
+   $suffix=if($controlId -eq 102){'-tree.png'}else{'-source.png'}
+   $tr=New-Object InlineStickerProbe+RECT
+   if(![InlineStickerProbe]::GetWindowRect($control,[ref]$tr)){throw "Owned child bounds missing: $controlId"}
+   $picture=[Drawing.Bitmap]::new($tr.R-$tr.L,$tr.B-$tr.T,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
+   try{
+    $g=[Drawing.Graphics]::FromImage($picture);$dc=$g.GetHdc()
+    try{if(![InlineStickerProbe]::PrintWindow($control,$dc,2)){throw "Owned child capture failed: $controlId"}}finally{$g.ReleaseHdc($dc);$g.Dispose()}
+    $picture.Save((Join-Path $case ($label+$suffix)),[Drawing.Imaging.ImageFormat]::Png)
+    $g=[Drawing.Graphics]::FromImage($bitmap)
+    try{$g.DrawImageUnscaled($picture,$tr.L-$origin.X,$tr.T-$origin.Y)}finally{$g.Dispose()}
+   }finally{$picture.Dispose()}
+  }
   $child=[InlineStickerProbe]::GetDlgItem($script:hwnd,101)
   if($child -ne [IntPtr]::Zero -and [InlineStickerProbe]::IsWindowVisible($child)){
    $cr=New-Object InlineStickerProbe+RECT
@@ -75,17 +108,18 @@ function Capture([string]$label){
     $pixels=0
     for($cy=$clip.T;$cy -lt [math]::Min($clip.B,$picture.Height) -and $pixels -lt 12;$cy++){for($cx=$clip.L;$cx -lt [math]::Min($clip.R,$picture.Width-18) -and $pixels -lt 12;$cx++){$c=$picture.GetPixel($cx,$cy);if([math]::Abs($c.R-$ink.R) -lt 60 -and [math]::Abs($c.G-$ink.G) -lt 60 -and [math]::Abs($c.B-$ink.B) -lt 60){$pixels++}}}
     if($pixels -lt 12){throw "Native paragraph text is not visible: $label"}
-    # Parent PrintWindow is not a reliable child compositor. Use only actual owned
-    # HWND bitmaps, their real screen-coordinate delta and the actual native clip.
+    # Compose only actual owned HWND pixels, at their measured client-space offsets.
     $g=[Drawing.Graphics]::FromImage($bitmap)
-    try{$g.SetClip([Drawing.Rectangle]::new($cr.L-$r.L+$clip.L,$cr.T-$r.T+$clip.T,$clip.R-$clip.L,$clip.B-$clip.T));$g.DrawImageUnscaled($picture,$cr.L-$r.L,$cr.T-$r.T)}finally{$g.Dispose()}
+    try{$g.SetClip([Drawing.Rectangle]::new($cr.L-$origin.X+$clip.L,$cr.T-$origin.Y+$clip.T,$clip.R-$clip.L,$clip.B-$clip.T));$g.DrawImageUnscaled($picture,$cr.L-$origin.X,$cr.T-$origin.Y)}finally{$g.Dispose()}
    }finally{$picture.Dispose()}
   }
   $bitmap.Save((Join-Path $case ($label+'.png')),[Drawing.Imaging.ImageFormat]::Png)
  }finally{$bitmap.Dispose()}
 }
-function Launch {
- $argv=@($script:viewerModeArgs)+@(('"'+$original+'"'),'--state-file',('"'+$state+'"'),'--metrics-file',('"'+$script:metrics+'"'),'--smoke-drop-file',('"'+$other+'"'),'--reduced-motion')
+function Launch([switch]$WithoutFile) {
+ $argv=@($script:viewerModeArgs)
+ if(!$WithoutFile){$argv+=('"'+$original+'"')}
+ $argv+=@('--state-file',('"'+$state+'"'),'--metrics-file',('"'+$script:metrics+'"'),'--smoke-drop-file',('"'+$other+'"'),'--reduced-motion')
  if($theme -eq 'light'){$argv+='--light'}
  $script:p=Start-Process -FilePath $exe -ArgumentList $argv -PassThru
  if(!$script:p.WaitForInputIdle(15000)){throw 'Inline sticker not ready'}
@@ -284,5 +318,5 @@ try{
  if([IO.File]::ReadAllText($state) -cne $badState){throw 'Malformed state was overwritten'}
  Write-Output 'Malformed-state recovery pointer preservation passed'
 }finally{if($script:p -and !$script:p.HasExited){CloseOwned}}
-if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne $fixtureHash -or (Get-FileHash -LiteralPath (Join-Path $root 'icon.png') -Algorithm SHA256).Hash -ne $iconHash){throw 'Source fixture or icon changed'}
+if((Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash -ne $fixtureHash -or (Get-FileHash -LiteralPath (Join-Path $root 'assets/icon-source.png') -Algorithm SHA256).Hash -ne $iconHash){throw 'Source fixture or icon changed'}
 Write-Output "Inline sticker validation artifacts: $out"

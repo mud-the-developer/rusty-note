@@ -30,6 +30,14 @@ impl Images {
             })
         }
     }
+    /// Direct2D bitmaps belong to one render target; a print DC cannot reuse window bitmaps.
+    pub(crate) fn empty_cache(&self) -> Self {
+        Self {
+            factory: self.factory.clone(),
+            cache: HashMap::new(),
+            signatures: HashMap::new(),
+        }
+    }
     pub fn clear(&mut self) {
         self.cache.clear();
         self.signatures.clear();
@@ -49,7 +57,7 @@ impl Images {
     }
     pub fn load(
         &mut self,
-        target: &ID2D1HwndRenderTarget,
+        target: &ID2D1RenderTarget,
         directory: &Path,
         source: &str,
     ) -> Option<ID2D1Bitmap> {

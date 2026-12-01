@@ -28,7 +28,17 @@ foreach($theme in @('dark','light')){
   Message 0x8021 3
   $m=Metrics 'bold';if(!@($m.inline.styles|Where-Object bold -eq -1).Count -or (Working $m) -notmatch '\*\*Hello\*\*'){throw 'Native bold formatting/source failed'}
   SelectRange $m.inline.input_units $m.inline.input_units
-  $child=[InlineStickerProbe]::GetDlgItem($script:hwnd,101);Send $child 0x100 13;Send $child 0x102 13;Start-Sleep -Milliseconds 200
+  # Post a real keydown to the owned queue. TranslateMessage generates the matching
+  # WM_CHAR before RichEdit's edit notification can retarget/destroy the old HWND.
+  $child=[InlineStickerProbe]::GetDlgItem($script:hwnd,101)
+  if(![InlineStickerProbe]::PostMessageW($child,0x100,[IntPtr]13,[IntPtr]0x001c0001)){throw 'Could not post Return to the editor'}
+  $clock=[Diagnostics.Stopwatch]::StartNew()
+  do{
+   $entered=Metrics 'enter-ready'
+   if($entered.inline.active -and $entered.inline.input_units -eq 0 -and $entered.inline.active_source.start -gt $m.inline.active_source.start){break}
+   if($clock.ElapsedMilliseconds -gt 5000){throw 'Return did not activate the following empty paragraph'}
+   Start-Sleep -Milliseconds 15
+  }while($true)
   TypeText 'Second line'
   $m=Metrics 'new-paragraph';if($m.inline.pending -or !$m.inline.active){throw "Enter/new paragraph failed: $($m.error)"}
   Message 0x8021 3
@@ -52,10 +62,10 @@ foreach($theme in @('dark','light')){
   $m=Metrics 'image-location';$image=@($m.inline.image_boxes)[0]
   ClickPoint $m ($image.x+$image.width/2) ($image.y+$image.height/2)
   $popup=[InlineStickerProbe]::Find($script:p.Id,'RustyNote.Image');if($popup -eq [IntPtr]::Zero){throw "Image enlargement failed: $($m.error)"}
-  $owner=$script:hwnd;$script:hwnd=$popup;Capture 'image-fit';Send $popup 0x20a ([long]120 -shl 16);Start-Sleep -Milliseconds 100;Capture 'image-zoom'
+  Capture 'image-fit' $popup;Send $popup 0x20a ([long]120 -shl 16);Start-Sleep -Milliseconds 100;Capture 'image-zoom' $popup
   if((Get-FileHash (Join-Path $case 'image-fit.png')).Hash -eq (Get-FileHash (Join-Path $case 'image-zoom.png')).Hash){throw 'Image zoom did not change rendered pixels'}
-  Send $popup 0x100 27;$script:hwnd=$owner
-  if([InlineStickerProbe]::Find($script:p.Id,'RustyNote.Native') -ne $owner){throw 'Image close stopped main window'}
+  Send $popup 0x100 27
+  if([InlineStickerProbe]::Find($script:p.Id,'RustyNote.Native') -ne $script:hwnd){throw 'Image close stopped main window'}
   Message 0x111 202;Start-Sleep -Milliseconds 200
   $m=Metrics 'new-note';if($m.selected -ne 'Note-001' -or !$m.inline.active){throw "New note not ready for input: $($m.error)"}
   TypeText 'My sticky note'

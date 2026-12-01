@@ -1,10 +1,8 @@
 param([string]$Binary='target/release/rusty-note.exe')
-$ErrorActionPreference='Stop'
-$root=(Resolve-Path (Join-Path $PSScriptRoot '..')).Path
-$exe=if([IO.Path]::IsPathRooted($Binary)){$Binary}else{Join-Path $root $Binary}
+. (Join-Path $PSScriptRoot 'validate-inline-sticker.ps1') -Binary $Binary -HelpersOnly
 $out=Join-Path $root 'target/validation'
 $run=[Guid]::NewGuid().ToString('N')
-Add-Type -AssemblyName System.Drawing
+$case=$out
 Add-Type @'
 using System;
 using System.Text;
@@ -12,11 +10,9 @@ using System.Runtime.InteropServices;
 public static class NoteProbe {
     private delegate bool Callback(IntPtr h,IntPtr p);
     [DllImport("user32.dll")] private static extern bool EnumWindows(Callback cb,IntPtr p);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr dialog,Callback cb,IntPtr p);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] private static extern int GetClassNameW(IntPtr h,StringBuilder s,int n);
-    [StructLayout(LayoutKind.Sequential)] public struct RECT {public int L,T,R,B;}
-    [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr ctx);
-    [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out RECT r);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr a,int x,int y,int w,int z,uint f);
     [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
     [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
@@ -26,31 +22,15 @@ public static class NoteProbe {
     [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr icon);
     [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr LoadImageW(IntPtr instance,string name,uint kind,int width,int height,uint flags);
     [DllImport("user32.dll",CharSet=CharSet.Unicode,EntryPoint="SendMessageW")] public static extern IntPtr SetText(IntPtr h,uint m,IntPtr w,string text);
-    [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint f);
-    [DllImport("user32.dll")] public static extern bool RedrawWindow(IntPtr h,IntPtr r,IntPtr g,uint f);
+    public static IntPtr OnlyButton(IntPtr dialog) {
+        IntPtr found=IntPtr.Zero;int count=0;var name=new StringBuilder(64);
+        EnumChildWindows(dialog,(h,p)=>{GetClassNameW(h,name,name.Capacity);if(name.ToString()=="Button"){found=h;count++;}return true;},IntPtr.Zero);
+        return count==1?found:IntPtr.Zero;
+    }
     public static IntPtr Prompt(int pid) {IntPtr found=IntPtr.Zero; EnumWindows((h,p)=>{uint owner;GetWindowThreadProcessId(h,out owner);if(owner!=(uint)pid)return true;var s=new StringBuilder(128);GetClassNameW(h,s,128);if(s.ToString()!="RustyNote.Prompt")return true;found=h;return false;},IntPtr.Zero);return found;}
     public static IntPtr Find(int pid) {IntPtr found=IntPtr.Zero; EnumWindows((h,p)=>{uint owner;GetWindowThreadProcessId(h,out owner);if(owner!=(uint)pid)return true;var s=new StringBuilder(128);GetClassNameW(h,s,128);if(s.ToString()!="RustyNote.Native")return true;found=h;return false;},IntPtr.Zero);return found;}
 }
 '@
-$null=[NoteProbe]::SetThreadDpiAwarenessContext([IntPtr](-4))
-function Capture([IntPtr]$hwnd,[string]$path) {
-    $r=New-Object NoteProbe+RECT
-    if(![NoteProbe]::GetWindowRect($hwnd,[ref]$r)){throw 'Owned window disappeared'}
-    $bitmap=New-Object Drawing.Bitmap ($r.R-$r.L),($r.B-$r.T)
-    try {
-        $g=[Drawing.Graphics]::FromImage($bitmap);$dc=$g.GetHdc()
-        try {
-            $success=$false
-            for($i=0;$i -lt 5 -and !$success;$i++){
-                $null=[NoteProbe]::RedrawWindow($hwnd,[IntPtr]::Zero,[IntPtr]::Zero,0x101)
-                $success=[NoteProbe]::PrintWindow($hwnd,$dc,2)
-                if(!$success){Start-Sleep -Milliseconds 100}
-            }
-            if(!$success){throw 'Owned-window capture unavailable'}
-        }finally{$g.ReleaseHdc($dc);$g.Dispose()}
-        $bitmap.Save($path,[Drawing.Imaging.ImageFormat]::Png)
-    }finally{$bitmap.Dispose()}
-}
 function CheckIcon([IntPtr]$handle,[string]$name) {
     if($handle -eq [IntPtr]::Zero){throw 'Rusty Note icon handle missing'}
     $wrapper=[Drawing.Icon]::FromHandle($handle);$actual=$wrapper.ToBitmap()
@@ -64,6 +44,39 @@ function CheckIcon([IntPtr]$handle,[string]$name) {
         }}
         $actual.Save((Join-Path $out ($name+'.png')),[Drawing.Imaging.ImageFormat]::Png)
     }finally{$expected.Dispose();$expectedIcon.Dispose();$null=[NoteProbe]::DestroyIcon($expectedHandle);$actual.Dispose();$wrapper.Dispose()}
+}
+function FileBytes64([string]$path){[Convert]::ToBase64String([IO.File]::ReadAllBytes($path))}
+function AssertSourceWatch([string]$label,[int]$baseCount,[bool]$expectNotice) {
+    # The count change proves the real directory watch ran. An immediate clean
+    # status after Save alone could be sampled before its notification arrived.
+    $marker=Join-Path $notes 'Source watch barrier.md'
+    $add=![IO.File]::Exists($marker)
+    if($add){[IO.File]::WriteAllText($marker,'# Unrelated note')}else{[IO.File]::Delete($marker)}
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $m=Metrics "$theme-source-$label"
+        if($m.notes -eq ($baseCount+[int]$add)){break}
+        if($clock.ElapsedMilliseconds -gt 3000){throw "Directory watch did not consume $label"}
+        Start-Sleep -Milliseconds 20
+    } while($true)
+    if([bool]$m.error -ne $expectNotice){throw "Unexpected source status after ${label}: $($m.error)"}
+}
+function AcknowledgeSourceConflict {
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    do {
+        $dialog=[InlineStickerProbe]::Find($p.Id,'#32770')
+        if($dialog -ne [IntPtr]::Zero){
+            $button=[NoteProbe]::OnlyButton($dialog)
+            if($button -ne [IntPtr]::Zero){break}
+        }
+        if($clock.ElapsedMilliseconds -gt 3000){throw 'Owned single-button Save warning missing'}
+        Start-Sleep -Milliseconds 20
+    } while($true)
+    # The sole button need not have IDOK. Click it, then wait for the actual
+    # owner (not the modal loop) to answer before retrying Save.
+    if(![NoteProbe]::PostMessageW($button,0xF5,[IntPtr]::Zero,[IntPtr]::Zero)){throw 'Could not acknowledge Save warning'}
+    $refused=Metrics "$theme-source-save-refused"
+    if(!$refused.error){throw 'Refused Save did not expose an error'}
 }
 New-Item -ItemType Directory -Force $out | Out-Null
 $large=[IntPtr]::Zero;$small=[IntPtr]::Zero
@@ -91,23 +104,27 @@ foreach($theme in @('dark','light')) {
         $null=[NoteProbe]::SendMessageW($hwnd,0x8001,[IntPtr]::Zero,[IntPtr]::Zero)
         $first=[IO.File]::ReadAllText($metrics)|ConvertFrom-Json
         if($first.animation_active -or $first.lines -lt 1){throw 'Initial rendering did not settle'}
-        Capture $hwnd (Join-Path $out "$theme-wide.png")
+        Capture "$theme-wide"
         # Reflow at a narrow size must use prepared Pretext metrics, not remeasure.
         $null=[NoteProbe]::SetWindowPos($hwnd,[IntPtr]::Zero,0,0,360,640,0x16)
         Start-Sleep -Milliseconds 150
         $null=[NoteProbe]::SendMessageW($hwnd,0x8001,[IntPtr]::Zero,[IntPtr]::Zero)
         $narrow=[IO.File]::ReadAllText($metrics)|ConvertFrom-Json
         if($narrow.font_measurements -ne $first.font_measurements){throw 'Resize remeasured fonts'}
-        Capture $hwnd (Join-Path $out "$theme-narrow.png")
+        Capture "$theme-narrow"
         if($narrow.table_cells -lt 6 -or $narrow.images -ne 2 -or $narrow.styled_runs -lt 5){throw 'Rich mixed document structure missing'}
-        foreach($page in 1..4){$null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x22,[IntPtr]::Zero);Capture $hwnd (Join-Path $out "$theme-page-$page.png")}
+        foreach($page in 1..4){$null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x22,[IntPtr]::Zero);Capture "$theme-page-$page"}
         $null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x23,[IntPtr]::Zero)
-        Capture $hwnd (Join-Path $out "$theme-bottom.png")
+        Capture "$theme-bottom"
         $null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x24,[IntPtr]::Zero)
         $null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x09,[IntPtr]::Zero)
         Start-Sleep -Milliseconds 350
-        Capture $hwnd (Join-Path $out "$theme-library.png")
-        $null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x27,[IntPtr]::Zero)
+        $tree=[NoteProbe]::GetDlgItem($hwnd,102)
+        if($tree -eq [IntPtr]::Zero){throw 'Native Explorer child missing'}
+        Capture "$theme-library"
+        $null=[NoteProbe]::SendMessageW($tree,0x100,[IntPtr]0x24,[IntPtr]::Zero)
+        $null=[NoteProbe]::SendMessageW($tree,0x100,[IntPtr]0x28,[IntPtr]::Zero)
+        $null=[NoteProbe]::SendMessageW($tree,0x100,[IntPtr]0x0d,[IntPtr]::Zero)
         Start-Sleep -Milliseconds 350
         $null=[NoteProbe]::SendMessageW($hwnd,0x8001,[IntPtr]::Zero,[IntPtr]::Zero)
         $after=[IO.File]::ReadAllText($metrics)|ConvertFrom-Json
@@ -127,13 +144,46 @@ foreach($theme in @('dark','light')) {
         $null=[NoteProbe]::SendMessageW($hwnd,0x111,[IntPtr]200,[IntPtr]::Zero)
         $editor=[NoteProbe]::GetDlgItem($hwnd,100)
         if($editor -eq [IntPtr]::Zero){throw 'Native editor did not open'}
+        $path=Join-Path $notes ($after.selected+'.md')
+        $original64=FileBytes64 $path
         $edited="# Edited fixture`r`n`r`nSaved by the isolated native editor test."
         $null=[NoteProbe]::SetText($editor,0x0c,[IntPtr]::Zero,$edited)
-        Capture $hwnd (Join-Path $out "$theme-editor.png")
+        Capture "$theme-editor"
         $null=[NoteProbe]::SendMessageW($hwnd,0x111,[IntPtr]201,[IntPtr]::Zero)
-        $path=Join-Path $notes ($after.selected+'.md')
         if(![IO.File]::ReadAllText($path).StartsWith('# Edited fixture')){throw 'Native Save failed'}
-        if(!(Test-Path -LiteralPath ($path+'.bak'))){throw 'Save backup missing'}
+        $backup=$path+'.bak'
+        if((FileBytes64 $backup) -cne $original64){throw 'Save backup differs from original'}
+        $saved=[IO.File]::ReadAllBytes($path)
+        AssertSourceWatch 'own-save' $after.notes $false
+        foreach($width in 600,360){
+            $null=[NoteProbe]::SetWindowPos($hwnd,[IntPtr]::Zero,0,0,$width,640,0x16)
+            Capture "$theme-source-saved-$width"
+        }
+        Message 0x111 201
+        AssertSourceWatch 'no-op-save' $after.notes $false
+        $draft=$edited+"`r`n"+[char]0xd55c+[char]0xae00+' '+[char]0x5c71
+        $null=[NoteProbe]::SetText($editor,0x0c,[IntPtr]::Zero,$draft)
+        AssertSourceWatch 'unrelated-while-dirty' $after.notes $false
+        $external=[byte[]]$saved.Clone()
+        $external[0]=[byte][char]'>'
+        $stamp=[IO.File]::GetLastWriteTimeUtc($path)
+        [IO.File]::WriteAllBytes($path,$external);[IO.File]::SetLastWriteTimeUtc($path,$stamp)
+        AssertSourceWatch 'external-same-size-and-time' $after.notes $true
+        Capture "$theme-source-conflict"
+        [IO.File]::WriteAllBytes($path,$saved)
+        AssertSourceWatch 'original-restored' $after.notes $false
+        # Save must recheck the file, even when the watch has not yet run.
+        [IO.File]::WriteAllBytes($path,$external)
+        if(![NoteProbe]::PostMessageW($hwnd,0x111,[IntPtr]201,[IntPtr]::Zero)){throw 'Could not deliver conflicting Save'}
+        AcknowledgeSourceConflict
+        if((FileBytes64 $path) -cne [Convert]::ToBase64String($external) -or
+           (FileBytes64 $backup) -cne $original64){throw 'Refused Save changed the source or backup'}
+        [IO.File]::WriteAllBytes($path,$saved);Message 0x111 201
+        AssertSourceWatch 'saved-after-restore' $after.notes $false
+        $expectedDraft=if([Text.Encoding]::UTF8.GetString($saved).Contains("`r`n")){$draft}else{$draft.Replace("`r`n","`n")}
+        if((FileBytes64 $path) -cne [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($expectedDraft)) -or
+           (FileBytes64 $backup) -cne [Convert]::ToBase64String($saved)){throw 'External change lost the local draft or its backup'}
+        Write-Output "$theme source watch: own/no-op Save, sibling changes, external conflict, restored bytes and retry passed"
         $null=[NoteProbe]::SendMessageW($hwnd,0x111,[IntPtr]203,[IntPtr]::Zero)
         if([NoteProbe]::GetDlgItem($hwnd,100) -ne [IntPtr]::Zero){throw 'Reading mode did not return'}
         $null=[NoteProbe]::SendMessageW($hwnd,0x111,[IntPtr]202,[IntPtr]::Zero)
@@ -159,6 +209,11 @@ foreach($theme in @('dark','light')) {
         $null=[NoteProbe]::PostMessageW($prompt,0x111,[IntPtr]1,[IntPtr]::Zero)
         Start-Sleep -Milliseconds 300
         if(!(Test-Path -LiteralPath (Join-Path $notes 'Renamed test.md'))){throw 'Native rename did not preserve the note'}
+    }catch{
+        # Only the fixture process can be in a modal Save/Discard decision. Do
+        # not mask the failed assertion by sending another close into that modal.
+        if(!$p.HasExited){CrashOwned}
+        throw
     }finally{
         if(!$p.HasExited){$null=[NoteProbe]::PostMessageW([NoteProbe]::Find($p.Id),0x10,[IntPtr]::Zero,[IntPtr]::Zero);if(!$p.WaitForExit(10000)){Stop-Process -Id $p.Id -Force;throw 'Owned app did not close'}}
     }
@@ -183,7 +238,7 @@ foreach($theme in @('dark','light')) {
         $null=[NoteProbe]::SendMessageW($hwnd,0x8001,[IntPtr]::Zero,[IntPtr]::Zero)
         $first=[IO.File]::ReadAllText($metrics)|ConvertFrom-Json
         if(!$first.read_only -or $first.table_cells -ne 8 -or $first.images -ne 1){throw 'Theme fixture structure missing'}
-        $path=Join-Path $out "$theme-rusty-wide.png";Capture $hwnd $path
+        $path=Join-Path $out "$theme-rusty-wide.png";Capture "$theme-rusty-wide"
         $picture=[Drawing.Bitmap]::new($path)
         try {
             $card=if($theme -eq 'light'){[Drawing.Color]::FromArgb(255,251,246,239)}else{[Drawing.Color]::FromArgb(255,36,32,29)}
@@ -197,16 +252,16 @@ foreach($theme in @('dark','light')) {
         $null=[NoteProbe]::SendMessageW($hwnd,0x8001,[IntPtr]::Zero,[IntPtr]::Zero)
         $found=[IO.File]::ReadAllText($metrics)|ConvertFrom-Json
         if($found.find_count -lt 3){throw 'Theme search marks missing'}
-        Capture $hwnd (Join-Path $out "$theme-rusty-search.png")
+        Capture "$theme-rusty-search"
         $null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x1b,[IntPtr]::Zero)
         $null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x24,[IntPtr]::Zero)
         $null=[NoteProbe]::SetWindowPos($hwnd,[IntPtr]::Zero,0,0,360,640,0x16)
-        Capture $hwnd (Join-Path $out "$theme-rusty-narrow.png")
+        Capture "$theme-rusty-narrow"
         $null=[NoteProbe]::SendMessageW($hwnd,0x8001,[IntPtr]::Zero,[IntPtr]::Zero)
         $narrow=[IO.File]::ReadAllText($metrics)|ConvertFrom-Json
         if($narrow.font_measurements -ne $first.font_measurements){throw 'Theme resize/search remeasured fonts'}
         $null=[NoteProbe]::SendMessageW($hwnd,0x100,[IntPtr]0x23,[IntPtr]::Zero)
-        Capture $hwnd (Join-Path $out "$theme-rusty-bottom.png")
+        Capture "$theme-rusty-bottom"
     }finally{
         if(!$p.HasExited){$prompt=[NoteProbe]::Prompt($p.Id);if($prompt -ne [IntPtr]::Zero){$null=[NoteProbe]::PostMessageW($prompt,0x111,[IntPtr]2,[IntPtr]::Zero);Start-Sleep -Milliseconds 100};$null=[NoteProbe]::PostMessageW([NoteProbe]::Find($p.Id),0x10,[IntPtr]::Zero,[IntPtr]::Zero);if(!$p.WaitForExit(10000)){Stop-Process -Id $p.Id -Force;throw 'Owned theme viewer did not close'}}
     }

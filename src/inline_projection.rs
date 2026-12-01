@@ -82,7 +82,11 @@ impl Projection {
             return Ok(p);
         }
         append(&mut p, &"\r".repeat(leading), 0..0, style);
-        for (event, range) in Parser::new_ext(source, Options::empty()).into_offset_iter() {
+        // Use the document's strikethrough grammar. A literal-only parser would accept
+        // "~~text~~" with two extra caret stops on either side of the rendered text.
+        for (event, range) in
+            Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
+        {
             match event {
                 Event::Start(Tag::Paragraph) => {
                     if paragraphs > 0 {
@@ -213,7 +217,7 @@ impl Projection {
             }
             events.push(Event::End(TagEnd::Paragraph));
             let mut output = String::new();
-            pulldown_cmark_to_cmark::cmark(events, &mut output, Options::empty())
+            pulldown_cmark_to_cmark::cmark(events, &mut output, Options::ENABLE_STRIKETHROUGH)
                 .map_err(|_| "Markdown serialization failed")?;
             source_lines.push(output.trim_end_matches('\n').to_owned());
             start = end + 1;

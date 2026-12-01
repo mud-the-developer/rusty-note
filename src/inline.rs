@@ -1,4 +1,4 @@
-//! DEVELOPMENT PROTOTYPE: a reusable Msftedit paragraph, not main-window UI.
+//! Native Msftedit paragraph shared by the in-place editor and the development example.
 //!
 //! RichEdit owns text input, caret, accessibility, selection and native undo.
 //! TOM ranges apply projection styles without selecting text or resetting it;
@@ -6,6 +6,7 @@
 //! exact Markdown/draft state and handles EN_CHANGE on its UI thread. This does
 //! not replace, or claim metric equivalence with, the production DirectWrite UI.
 use crate::{
+    ime::Composition,
     inline_projection::{MAX_PARAGRAPH_UNITS, Projection},
     theme::Palette,
 };
@@ -40,7 +41,7 @@ impl Drop for Library {
 }
 struct ControlState {
     paints: Cell<u64>,
-    composing: Cell<bool>,
+    composition: Composition,
     parent: HWND,
     notify: u32,
 }
@@ -56,14 +57,20 @@ unsafe extern "system" fn subclass(
     // nested Win32 notifications from creating aliased mutable Rust references.
     unsafe {
         let state = &*(data as *const ControlState);
+        if let Some(result) = state.composition.dispatch(hwnd, message, w, l) {
+            // EN_CHANGE is not guaranteed for a cancelled or empty preedit.
+            let _ = PostMessageW(Some(state.parent), state.notify, WPARAM(0), LPARAM(0));
+            return result;
+        }
         match message {
             WM_PAINT => state.paints.set(state.paints.get() + 1),
-            WM_IME_STARTCOMPOSITION => state.composing.set(true),
-            WM_IME_ENDCOMPOSITION => {
-                let result = DefSubclassProc(hwnd, message, w, l);
-                state.composing.set(false);
-                let _ = PostMessageW(Some(state.parent), state.notify, WPARAM(0), LPARAM(0));
-                return result;
+            WM_KEYDOWN | WM_CHAR
+                if (w.0 == 0x1b || GetKeyState(VK_CONTROL.0 as i32) < 0)
+                    && state.composition.active(hwnd) =>
+            {
+                // Never turn the IME's Escape or formatting keys into app commands.
+                // Enter is always handled by the native control.
+                return DefSubclassProc(hwnd, message, w, l);
             }
             WM_MOUSEWHEEL => {
                 let _ = PostMessageW(Some(state.parent), WM_MOUSEWHEEL, w, l);
@@ -84,6 +91,9 @@ unsafe extern "system" fn subclass(
             }
             // Plain Unicode paste only; never import RTF/HTML or embedded OLE.
             WM_PASTE => {
+                if state.composition.active(hwnd) {
+                    return LRESULT(0);
+                }
                 return SendMessageW(hwnd, EM_PASTESPECIAL, Some(WPARAM(13)), Some(LPARAM(0)));
             }
             WM_NCDESTROY => {
@@ -105,7 +115,7 @@ pub struct Paragraph {
 }
 impl Paragraph {
     /// UI-thread only; caller initializes an STA. `notify` is a posted parent
-    /// message used after composition ends. Normal edits use native EN_CHANGE.
+    /// message used on composition transitions. Committed edits also use native EN_CHANGE.
     pub fn create(
         parent: HWND,
         id: usize,
@@ -144,7 +154,7 @@ impl Paragraph {
                 document: None,
                 state: Box::new(ControlState {
                     paints: Cell::new(0),
-                    composing: Cell::new(false),
+                    composition: Composition::new(),
                     parent,
                     notify,
                 }),
@@ -250,7 +260,17 @@ impl Paragraph {
         self.state.paints.get()
     }
     pub fn composing(&self) -> bool {
-        self.state.composing.get()
+        self.state.composition.active(self.hwnd)
+    }
+    pub(crate) fn take_composition_start(&self) -> bool {
+        self.state.composition.take_start()
+    }
+    fn require_committed(&self) -> Result<()> {
+        if self.composing() {
+            Err(failure("Finish IME composition first"))
+        } else {
+            Ok(())
+        }
     }
     /// Native input uses point sizes; the document renderer supplies logical pixels.
     /// Decoration never rewrites text or resets caret/native undo.
@@ -366,6 +386,7 @@ impl Paragraph {
     }
     /// Used for initial recovery and receiver-local diagnostics, not decoration.
     pub fn select(&self, range: Range<usize>) -> Result<()> {
+        self.require_committed()?;
         let text = self.text_utf16()?;
         let decoded =
             String::from_utf16(&text).map_err(|_| failure("Selection requires valid UTF-16"))?;
@@ -391,6 +412,7 @@ impl Paragraph {
     }
     /// Native undoable replacement; no application-level substitute undo stack.
     pub fn replace_selection(&self, text: &str) -> Result<()> {
+        self.require_committed()?;
         let current = self.text_utf16()?;
         let selected = self.selection();
         let resulting = current.len().saturating_sub(selected.len()) + text.encode_utf16().count();
@@ -413,6 +435,7 @@ impl Paragraph {
     /// Startup recovery only, never an input/formatting operation. Keeps even
     /// undecodable UTF-16 in the native control and starts a fresh native history.
     pub fn restore_initial_input(&self, text: &[u16]) -> Result<()> {
+        self.require_committed()?;
         if text.len() > MAX_PARAGRAPH_UNITS || text.contains(&0) {
             return Err(failure("Invalid recovery input"));
         }
@@ -440,14 +463,18 @@ impl Paragraph {
         unsafe { SendMessageW(self.hwnd, EM_CANREDO, None, None).0 != 0 }
     }
     pub fn undo(&self) -> bool {
-        unsafe { SendMessageW(self.hwnd, EM_UNDO, None, None).0 != 0 }
+        !self.composing() && unsafe { SendMessageW(self.hwnd, EM_UNDO, None, None).0 != 0 }
     }
     pub fn redo(&self) -> bool {
-        unsafe { SendMessageW(self.hwnd, EM_REDO, None, None).0 != 0 }
+        !self.composing() && unsafe { SendMessageW(self.hwnd, EM_REDO, None, None).0 != 0 }
     }
 
     pub fn set_base_bold(&self, bold: bool) -> Result<()> {
-        if self.base_bold.replace(bold) != bold && bold {
+        if self.base_bold.get() == bold || self.composing() {
+            return Ok(());
+        }
+        self.base_bold.set(bold);
+        if bold {
             let length = self.text_utf16()?.len();
             self.decorate(|doc| unsafe {
                 doc.Range(0, length as i32)?.GetFont()?.SetBold(tomTrue.0)

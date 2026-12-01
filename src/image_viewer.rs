@@ -1,5 +1,5 @@
 //! Owned, bounded local-image fit/zoom window. No source writes or render timer.
-use crate::{desktop, images::Images, theme::Palette};
+use crate::{canvas::Target, desktop, images::Images, theme::Palette};
 use std::{cell::RefCell, path::PathBuf};
 use windows::{
     Win32::{
@@ -17,7 +17,7 @@ use windows::{
 struct View {
     hwnd: HWND,
     factory: ID2D1Factory,
-    target: Option<ID2D1HwndRenderTarget>,
+    target: Option<Target>,
     images: Images,
     directory: PathBuf,
     source: String,
@@ -27,6 +27,16 @@ struct View {
     drag: Option<(i16, i16)>,
 }
 impl View {
+    unsafe fn print_client(&mut self, dc: HDC) -> Result<()> {
+        let target = Target::print(&self.factory, self.hwnd, dc, 96.0)?;
+        let window_target = self.target.replace(target);
+        let mut images = self.images.empty_cache();
+        std::mem::swap(&mut self.images, &mut images);
+        let result = unsafe { self.render() };
+        self.images = images;
+        self.target = window_target;
+        result
+    }
     unsafe fn render(&mut self) -> Result<()> {
         unsafe {
             let mut rect = RECT::default();
@@ -34,7 +44,7 @@ impl View {
             let width = (rect.right.max(1)) as f32;
             let height = (rect.bottom.max(1)) as f32;
             if self.target.is_none() {
-                self.target = Some(self.factory.CreateHwndRenderTarget(
+                self.target = Some(Target::Window(self.factory.CreateHwndRenderTarget(
                     &D2D1_RENDER_TARGET_PROPERTIES {
                         pixelFormat: D2D1_PIXEL_FORMAT {
                             format: DXGI_FORMAT_UNKNOWN,
@@ -52,7 +62,7 @@ impl View {
                         },
                         presentOptions: D2D1_PRESENT_OPTIONS_NONE,
                     },
-                )?);
+                )?));
             }
             let target = self.target.as_ref().unwrap();
             let bitmap = self
@@ -119,6 +129,12 @@ unsafe extern "system" fn procedure(hwnd: HWND, message: u32, w: WPARAM, l: LPAR
         };
         match message {
             WM_ERASEBKGND => LRESULT(1),
+            WM_PRINTCLIENT => {
+                if let Err(error) = view.print_client(HDC(w.0 as *mut _)) {
+                    eprintln!("Image print: {error}");
+                }
+                LRESULT(0)
+            }
             WM_PAINT => {
                 let mut paint = PAINTSTRUCT::default();
                 BeginPaint(hwnd, &mut paint);

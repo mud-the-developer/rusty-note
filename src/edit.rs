@@ -135,6 +135,26 @@ impl EditBuffer {
     pub fn dirty(&self) -> bool {
         self.text != self.original.replace("\r\n", "\n")
     }
+    /// Compare the on-disk bytes to the last open or successful Save, not to
+    /// pending edits. A directory notification does not identify the changed file.
+    pub fn original_changed(&self) -> io::Result<bool> {
+        let mut file = fs::File::open(&self.path)?;
+        let mut remaining = self.original.as_bytes();
+        let mut chunk = [0; 8192];
+        loop {
+            let count = match file.read(&mut chunk) {
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if count == 0 {
+                return Ok(!remaining.is_empty());
+            }
+            let Some(rest) = remaining.strip_prefix(&chunk[..count]) else {
+                return Ok(true);
+            };
+            remaining = rest;
+        }
+    }
     pub fn save(&mut self) -> io::Result<()> {
         validate_note(&self.text)?;
         // The source editor intentionally normalizes newlines on an actual edit,
@@ -214,6 +234,36 @@ mod tests {
             "# Old\r\n\r\nText\r\nMore\r\n"
         );
         assert!(!buffer.dirty());
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn source_watch_tracks_committed_bytes_without_adopting_disk_changes() {
+        let root = test_root("source-watch");
+        let path = root.join("note.md");
+        let mixed = include_str!("../tests/fixtures/korean-edit.md").replace("\r\n", "\n");
+        let original = format!("\u{feff}{mixed}\r\n{}\n", "한".repeat(3000));
+        fs::write(&path, &original).unwrap();
+        let mut buffer = EditBuffer::open(&path).unwrap();
+        buffer.text.push_str("山\n");
+        assert!(!buffer.original_changed().unwrap());
+        buffer.save().unwrap();
+        let saved = fs::read(&path).unwrap();
+        assert!(!buffer.original_changed().unwrap());
+
+        // Same size, different last byte beyond the first read; then an early EOF.
+        let mut external = saved.clone();
+        *external.last_mut().unwrap() = b'!';
+        fs::write(&path, &external).unwrap();
+        assert!(buffer.original_changed().unwrap());
+        fs::write(&path, &saved[..saved.len() - 1]).unwrap();
+        assert!(buffer.original_changed().unwrap());
+        fs::remove_file(&path).unwrap();
+        assert_eq!(
+            buffer.original_changed().unwrap_err().kind(),
+            io::ErrorKind::NotFound
+        );
+        fs::write(&path, &saved).unwrap();
+        assert!(!buffer.original_changed().unwrap());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
