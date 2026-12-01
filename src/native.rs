@@ -1,5 +1,6 @@
 use crate::{
     document::{Document, Kind},
+    file_tree::FileTree,
     layout::{Font, FontMeasure, Scene},
     motion::Motion,
     store::{self, Note, State},
@@ -29,8 +30,16 @@ use windows::{
 };
 use windows_numerics::Vector2;
 
+#[path = "native_icons.rs"]
+mod icons;
+use icons::{Icon, Icons};
+#[path = "native_navigation.rs"]
+mod navigation;
+use navigation::BlockMove;
 #[path = "native_inline.rs"]
 mod inline_host;
+#[path = "native_tree.rs"]
+mod tree_host;
 
 #[derive(Default)]
 pub struct Options {
@@ -45,6 +54,18 @@ pub struct Options {
     pub inline_edit: bool,
     pub file: Option<PathBuf>,
     pub smoke_drop_file: Option<PathBuf>,
+}
+
+impl Options {
+    fn welcome(&self) -> &'static str {
+        if self.editor_mode {
+            "# Your notes\n\nCtrl+N: New note\n\nCtrl+O: Pick a folder"
+        } else if self.inline_edit {
+            "# Your notes\n\nCtrl+N: New note\n\nCtrl+O: Open file\n\nOr drop a .md file."
+        } else {
+            "# Markdown reader\n\nCtrl+O: Open file\n\nOr drop a .md file.\n\nRead-only mode."
+        }
+    }
 }
 
 struct Fonts {
@@ -123,7 +144,8 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> D2D_RECT_F {
 struct App {
     hwnd: HWND,
     factory: ID2D1Factory,
-    target: Option<ID2D1HwndRenderTarget>,
+    icons: Icons,
+    target: Option<crate::canvas::Target>,
     brush: Option<ID2D1SolidColorBrush>,
     fonts: Fonts,
     state: State,
@@ -133,6 +155,9 @@ struct App {
     scene: Scene,
     motion: Motion,
     library: bool,
+    tree: FileTree,
+    tree_view: Option<tree_host::TreeView>,
+    tree_problem: Option<String>,
     hover: (f32, f32),
     width: f32,
     height: f32,
@@ -145,7 +170,6 @@ struct App {
     inline: inline_host::InlineState,
     image_popup: Option<HWND>,
     images: crate::images::Images,
-    library_scroll: usize,
     tray_available: bool,
     viewer_source: Option<String>,
     search_query: String,
@@ -182,8 +206,8 @@ impl App {
                 }
             };
             if !options.editor_mode && !options.state_file.exists() {
-                state.width = 360;
-                state.height = 500;
+                state.width = 600;
+                state.height = 620;
             }
             if options.light {
                 state.light = true;
@@ -195,6 +219,30 @@ impl App {
             {
                 options.notes_dir = directory.clone();
             }
+            options.notes_dir = fs::canonicalize(&options.notes_dir).unwrap_or_else(|_| {
+                std::path::absolute(&options.notes_dir)
+                    .unwrap_or_else(|_| options.notes_dir.clone())
+            });
+            let tree_root = if options.explicit_notes_dir {
+                Some(options.notes_dir.clone())
+            } else {
+                state.tree_root.clone()
+            };
+            let selected_path = state
+                .selected
+                .as_ref()
+                .map(|path| fs::canonicalize(path).unwrap_or_else(|_| path.clone()));
+            if options.editor_mode
+                && let Some(path) = &selected_path
+                && (!options.explicit_notes_dir || path.starts_with(&options.notes_dir))
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+                && path.is_file()
+                && let Some(parent) = path.parent()
+            {
+                options.notes_dir = parent.to_owned();
+            }
             let (mut notes, mut error) = if options.editor_mode {
                 let _ = fs::create_dir_all(&options.notes_dir);
                 match store::list_notes(&options.notes_dir) {
@@ -204,6 +252,7 @@ impl App {
             } else {
                 (Vec::new(), None)
             };
+            let mut initial_source = None;
             if !options.editor_mode {
                 let initial = options
                     .file
@@ -225,7 +274,8 @@ impl App {
                         options.file = Some(path.clone());
                     }
                     match crate::viewer::open(&path) {
-                        Ok((note, _)) => {
+                        Ok((note, text)) => {
+                            initial_source = Some(text);
                             options.notes_dir = note.path.parent().unwrap().to_owned();
                             options.file = Some(note.path.clone());
                             notes = vec![note];
@@ -236,19 +286,23 @@ impl App {
                     }
                 }
             }
-            let selected = state
-                .selected
+            let selected = selected_path
                 .as_ref()
                 .and_then(|path| notes.iter().position(|n| &n.path == path))
                 .unwrap_or(0);
-            let source = notes.get(selected).and_then(|note| crate::edit::read_note(&note.path).ok())
-            .unwrap_or_else(|| "# Markdown sticker\n\nDrop one .md file here, or press Ctrl+O to open it.\n\nDrag the header to place this small window. P keeps it above other windows.\n\nThe original Markdown is read-only.".into());
-            let viewer_source = (!options.editor_mode).then(|| source.clone());
+            let source = initial_source
+                .or_else(|| {
+                    notes
+                        .get(selected)
+                        .and_then(|note| crate::edit::read_note(&note.path).ok())
+                })
+                .unwrap_or_else(|| options.welcome().into());
             let mut scene = Scene::with_zoom(
                 &Document::parse(&source),
                 &fonts,
                 if options.editor_mode { 1.0 } else { state.zoom },
             );
+            let viewer_source = (!options.editor_mode).then_some(source);
             scene.reflow(state.width as f32 - 72.0);
             let scroll = if !options.editor_mode
                 && notes
@@ -263,10 +317,22 @@ impl App {
             } else {
                 0.0
             };
+            let mut tree = FileTree::new(tree_root.unwrap_or_else(|| options.notes_dir.clone()));
+            let tree_problem = if let Some(note) = notes.get(selected) {
+                tree.reveal(&note.path)
+            } else {
+                tree.refresh().map(|_| ())
+            }
+            .err()
+            .filter(|error| error.kind() != std::io::ErrorKind::NotFound)
+            .map(|error| error.to_string());
+            state.tree_root = Some(tree.root.clone());
+            let library = state.sidebar_open;
             let mut motion = Motion::default();
             motion.reduced = options.reduced_motion;
             let mut app = Self {
                 hwnd: HWND::default(),
+                icons: Icons::new(&factory)?,
                 factory,
                 target: None,
                 brush: None,
@@ -277,7 +343,10 @@ impl App {
                 selected,
                 scene,
                 motion,
-                library: false,
+                library,
+                tree,
+                tree_view: None,
+                tree_problem,
                 hover: (-1.0, -1.0),
                 width: 460.0,
                 height: 700.0,
@@ -289,7 +358,6 @@ impl App {
                 inline: inline_host::InlineState::default(),
                 image_popup: None,
                 images: crate::images::Images::new()?,
-                library_scroll: 0,
                 tray_available: false,
                 viewer_source,
                 search_query: String::new(),
@@ -338,46 +406,68 @@ impl App {
                 },
             )?;
             self.brush = Some(target.CreateSolidColorBrush(&color(0xffffff, 1.0), None)?);
-            self.target = Some(target);
+            self.target = Some(crate::canvas::Target::Window(target));
             Ok(())
         }
     }
-    fn hover_region(&self, (x, y): (f32, f32)) -> i32 {
-        if y < 43.0 {
-            for (i, left) in [
-                12.0,
+    fn header_icons(&self) -> [(f32, Icon, bool); 6] {
+        [
+            (12.0, Icon::Sidebar(self.library), self.library),
+            (
                 48.0,
-                86.0,
+                if !self.options.editor_mode {
+                    Icon::Open
+                } else if self.editor.is_some() {
+                    Icon::Done
+                } else {
+                    Icon::Pencil
+                },
+                self.editor.is_some(),
+            ),
+            (86.0, Icon::NewNote, false),
+            (
                 self.width - 114.0,
+                Icon::Pin(self.state.pinned),
+                self.state.pinned,
+            ),
+            (
                 self.width - 78.0,
-                self.width - 42.0,
-            ]
-            .iter()
-            .enumerate()
-            {
-                if !self.options.editor_mode
-                    && [1, 2].contains(&i)
-                    && !(self.options.inline_edit && i == 2)
-                {
+                if self.state.light {
+                    Icon::Moon
+                } else {
+                    Icon::Sun
+                },
+                false,
+            ),
+            (self.width - 42.0, Icon::Close, false),
+        ]
+    }
+    fn hover_region(&self, (x, y): (f32, f32)) -> i32 {
+        if (9.0..39.0).contains(&y) {
+            for (i, (left, _, _)) in self.header_icons().into_iter().enumerate() {
+                if i == 2 && !self.options.inline_edit && !self.options.editor_mode {
                     continue;
                 }
-                let width = if !self.options.editor_mode && i == 0 {
-                    56.0
-                } else {
-                    30.0
-                };
-                if x >= *left && x < *left + width {
+                if (left..left + 30.0).contains(&x) {
                     return i as i32;
                 }
             }
         }
-        if self.library && x < 158.0 && y >= 112.0 {
-            return 100 + ((y - 112.0) / 48.0) as i32;
+        if self.library
+            && (72.0..98.0).contains(&y)
+            && x >= 15.0 + crate::file_tree::sidebar_width(self.width) - 34.0
+            && x < 15.0 + crate::file_tree::sidebar_width(self.width)
+        {
+            return 6;
         }
         -1
     }
     fn content_x(&self) -> f32 {
-        if self.library { 178.0 } else { 28.0 }
+        if self.library {
+            crate::file_tree::sidebar_width(self.width) + 40.0
+        } else {
+            28.0
+        }
     }
     fn reflow(&mut self) {
         let passes = self.scene.layout_passes;
@@ -391,18 +481,23 @@ impl App {
         }
         self.scroll =
             crate::viewer::reload_scroll(self.scroll, self.scene.height, self.height - 160.0);
+        self.layout_tree();
         self.position_inline();
     }
     fn reading_hint(&self) -> &str {
-        if self.options.editor_mode {
-            return "CACHED LAYOUT  ·  EVENT-DRIVEN  ·  RUST";
-        }
         match self.hover_region(self.hover) {
-            0 => "Open Markdown  ·  Ctrl+O or drop a file",
+            0 => "Toggle file tree · Ctrl+Shift+E",
+            1 if self.editor.is_some() => "Save and return to reading",
+            1 if self.options.editor_mode => "Edit source · Ctrl+E · Ctrl+S saves",
+            1 => "Open Markdown · Ctrl+O or drop a file",
+            2 => "New note · Ctrl+N",
             3 => "Always on top  ·  P",
-            4 => "Light / dark theme  ·  T",
+            4 if self.state.light => "Switch to dark theme · T",
+            4 => "Switch to light theme · T",
             5 => "Close this sticker",
-            _ if self.options.inline_edit => "CLICK TO EDIT · Ctrl+N new · Ctrl+S saves original",
+            6 => "Choose Explorer folder · Ctrl+Shift+O",
+            _ if self.options.editor_mode => "CACHED LAYOUT · EVENT-DRIVEN · RUST",
+            _ if self.options.inline_edit => "Ctrl+E edit · Ctrl+N new · Ctrl+S save",
             _ => "READ ONLY  ·  Ctrl+O OPEN  ·  F5 RELOAD",
         }
     }
@@ -425,6 +520,7 @@ impl App {
                 self.state.height = ((bounds.bottom - bounds.top) as f32 / self.scale) as i32;
             }
             self.state.selected = self.notes.get(self.selected).map(|n| n.path.clone());
+            self.state.tree_root = Some(self.tree.root.clone());
             self.state.notes_dir = Some(self.options.notes_dir.clone());
             self.state.scroll = if self.options.editor_mode {
                 0.0
@@ -445,6 +541,8 @@ impl App {
                 Ok(source) => {
                     self.scene = Scene::new(&Document::parse(&source), &self.fonts);
                     self.selected = index;
+                    self.images.clear();
+                    self.reveal_tree_note();
                     self.scroll = 0.0;
                     self.reflow();
                     self.error = None;
@@ -525,14 +623,24 @@ impl App {
         rgb: u32,
         alpha: f32,
     ) -> Result<()> {
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        unsafe { self.text_wide(&wide, font, box_, rgb, alpha) }
+    }
+    unsafe fn text_wide(
+        &self,
+        wide: &[u16],
+        font: Font,
+        box_: D2D_RECT_F,
+        rgb: u32,
+        alpha: f32,
+    ) -> Result<()> {
         unsafe {
             let target = self.target.as_ref().unwrap();
             let brush = self.brush.as_ref().unwrap();
             brush.SetColor(&color(rgb, alpha));
-            let wide: Vec<u16> = text.encode_utf16().collect();
             let format = self.fonts.format(font)?;
             target.DrawText(
-                &wide,
+                wide,
                 &format,
                 &box_,
                 brush,
@@ -651,6 +759,23 @@ impl App {
             Ok(())
         }
     }
+    unsafe fn print_client(&mut self, dc: HDC) -> Result<()> {
+        unsafe {
+            let target =
+                crate::canvas::Target::print(&self.factory, self.hwnd, dc, self.scale * 96.0)?;
+            let brush = target.CreateSolidColorBrush(&color(0xffffff, 1.0), None)?;
+            let window_target = self.target.replace(target);
+            let window_brush = self.brush.replace(brush);
+            let mut images = self.images.empty_cache();
+            std::mem::swap(&mut self.images, &mut images);
+            let progress = self.motion.sample().0;
+            let result = self.draw(progress);
+            self.images = images;
+            self.brush = window_brush;
+            self.target = window_target;
+            result
+        }
+    }
     unsafe fn render(&mut self) -> Result<()> {
         unsafe {
             self.resources()?;
@@ -659,11 +784,22 @@ impl App {
             if !active {
                 let _ = KillTimer(Some(self.hwnd), 1);
             }
+            self.paints += 1;
+            let result = self.draw(progress);
+            if result.is_err() {
+                self.target = None;
+                self.brush = None;
+                self.images.clear();
+            }
+            result
+        }
+    }
+    unsafe fn draw(&mut self, progress: f32) -> Result<()> {
+        unsafe {
             let palette = Palette::new(self.state.light);
             let target = self.target.as_ref().unwrap();
             target.BeginDraw();
             target.Clear(Some(&color(palette.background, 1.0)));
-            self.paints += 1;
             let tiny = Font {
                 size: 11,
                 bold: true,
@@ -706,7 +842,7 @@ impl App {
                     if self.options.editor_mode || self.options.inline_edit {
                         126.0
                     } else {
-                        82.0
+                        90.0
                     },
                     17.0,
                     (self.width
@@ -749,38 +885,14 @@ impl App {
                     0.85,
                 )?;
             }
-            for (x, text, on) in [
-                (
-                    12.0,
-                    if self.options.editor_mode {
-                        "≡"
-                    } else {
-                        "Open"
-                    },
-                    self.library,
-                ),
-                (
-                    48.0,
-                    if self.editor.is_some() { "✓" } else { "✎" },
-                    self.editor.is_some(),
-                ),
-                (86.0, "+", false),
-                (self.width - 114.0, "P", self.state.pinned),
-                (self.width - 78.0, "◐", self.state.light),
-                (self.width - 42.0, "×", false),
-            ] {
-                if !self.options.editor_mode
-                    && (48.0..116.0).contains(&x)
-                    && !(self.options.inline_edit && x == 86.0)
-                {
+            let hover = self.hover_region(self.hover);
+            for (i, (x, icon, on)) in self.header_icons().into_iter().enumerate() {
+                if i == 2 && !self.options.editor_mode && !self.options.inline_edit {
                     continue;
                 }
-                let open_button = !self.options.editor_mode && x == 12.0;
-                let button_width = if open_button { 56.0 } else { 30.0 };
-                let hovered =
-                    self.hover.0 >= x && self.hover.0 < x + button_width && self.hover.1 < 43.0;
+                let hovered = hover == i as i32;
                 self.fill(
-                    rect(x, 9.0, button_width, 30.0),
+                    rect(x, 9.0, 30.0, 30.0),
                     8.0,
                     if on { palette.accent } else { palette.line },
                     if on {
@@ -791,67 +903,15 @@ impl App {
                         0.3
                     },
                 );
-                self.text(
-                    text,
-                    Font {
-                        size: if open_button { 13 } else { 17 },
-                        bold: open_button,
-                        mono: false,
-                    },
-                    rect(
-                        x + 8.0,
-                        if open_button { 15.0 } else { 12.0 },
-                        button_width - 9.0,
-                        25.0,
-                    ),
+                self.draw_icon(
+                    icon,
+                    x + 15.0,
+                    24.0,
                     if on { palette.accent } else { palette.ink },
-                    1.0,
-                )?;
+                );
             }
             if self.library {
-                self.fill(
-                    rect(15.0, 65.0, 145.0, self.height - 92.0),
-                    13.0,
-                    palette.background,
-                    0.85,
-                );
-                self.text(
-                    "YOUR NOTES",
-                    tiny,
-                    rect(28.0, 80.0, 125.0, 20.0),
-                    palette.muted,
-                    1.0,
-                )?;
-                for (i, note) in self
-                    .notes
-                    .iter()
-                    .enumerate()
-                    .skip(self.library_scroll)
-                    .take(((self.height - 170.0) / 48.0).max(0.0) as usize)
-                {
-                    let y = 112.0 + (i - self.library_scroll) as f32 * 48.0;
-                    let hovered =
-                        self.hover.0 < 158.0 && self.hover.1 >= y && self.hover.1 < y + 40.0;
-                    if i == self.selected || hovered {
-                        self.fill(
-                            rect(23.0, y, 129.0, 40.0),
-                            8.0,
-                            palette.accent,
-                            if i == self.selected { 0.15 } else { 0.07 },
-                        );
-                    }
-                    self.text(
-                        &note.title,
-                        small,
-                        rect(34.0, y + 10.0, 109.0, 25.0),
-                        if i == self.selected {
-                            palette.accent
-                        } else {
-                            palette.ink
-                        },
-                        1.0,
-                    )?;
-                }
+                self.draw_tree(&palette)?;
             }
             let content_x = self.content_x();
             let top = 116.0 + (1.0 - progress) * 20.0;
@@ -1051,19 +1111,16 @@ impl App {
             }
             target.PopAxisAlignedClip();
             let size_hint = if self.options.inline_edit {
-                let state = if self
-                    .inline
-                    .control
-                    .as_ref()
-                    .is_some_and(crate::inline::Paragraph::composing)
-                {
-                    "COMPOSING · draft checkpoint only"
+                let state = if self.notes.is_empty() {
+                    "NO NOTE OPEN"
+                } else if self.inline.composing {
+                    "IME COMPOSITION · finish to save"
                 } else if self.inline.note.as_ref().is_some_and(|note| note.pending()) {
                     "INPUT RETAINED · repair before Save"
                 } else if self.inline.note.as_ref().is_some_and(|note| note.dirty()) {
                     "WORKING DRAFT · Ctrl+S saves original"
                 } else {
-                    "CLICK TO EDIT · Ctrl+N new · Ctrl+S save"
+                    "Ctrl+E edit · Ctrl+N new · Ctrl+S save"
                 };
                 format!("{state} · {}%", (self.state.zoom * 100.0).round() as u32)
             } else {
@@ -1086,10 +1143,13 @@ impl App {
                     }
                 )
             };
+            let has_error = self.status_detail().is_some();
             self.text(
-                if self.error.is_some() {
+                if has_error {
                     if self.options.inline_edit {
                         "Draft / Save details · click status"
+                    } else if self.editor.is_some() {
+                        "Source edit / Save details · click status"
                     } else {
                         "Read error  ·  click for details  ·  F5 retry"
                     }
@@ -1102,7 +1162,7 @@ impl App {
                 },
                 tiny,
                 rect(27.0, self.height - 34.0, self.width - 60.0, 20.0),
-                if self.error.is_some() {
+                if has_error {
                     palette.error
                 } else {
                     palette.muted
@@ -1132,12 +1192,7 @@ impl App {
                     },
                 );
             }
-            let result = target.EndDraw(None, None);
-            if result.is_err() {
-                self.target = None;
-                self.brush = None;
-            }
-            result
+            target.EndDraw(None, None)
         }
     }
     fn open_markdown(&mut self, path: PathBuf, explicit_open: bool) {
@@ -1177,6 +1232,7 @@ impl App {
                 );
                 self.error = None;
                 self.restore_inline_note();
+                self.reveal_tree_note();
                 unsafe {
                     let title: Vec<u16> = format!("Rusty Note — {}", self.notes[0].title)
                         .encode_utf16()
@@ -1215,8 +1271,13 @@ impl App {
             let _ = InvalidateRect(Some(self.hwnd), None, false);
         }
     }
+    fn status_detail(&self) -> Option<&str> {
+        self.error
+            .as_deref()
+            .or_else(|| self.editor.as_ref()?.disk_notice)
+    }
     unsafe fn show_error(&self) {
-        if let Some(error) = &self.error {
+        if let Some(error) = self.status_detail() {
             let text: Vec<u16> = error.encode_utf16().chain([0]).collect();
             unsafe {
                 MessageBoxW(
@@ -1286,11 +1347,18 @@ impl App {
         }
     }
     fn choose_markdown(&mut self) {
-        if let Some(path) = crate::desktop::choose_markdown(self.hwnd) {
-            self.open_markdown(path, true);
+        match crate::desktop::choose_markdown(self.hwnd, &self.tree.root) {
+            Ok(Some(path)) => self.open_markdown(path, true),
+            Ok(None) => {}
+            Err(error) => {
+                self.error = Some(format!("Could not open file picker: {error}"));
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
         }
     }
-    unsafe fn actions_menu(&self) {
+    unsafe fn actions_menu(&self, point: POINT) {
         unsafe {
             if let Ok(menu) = CreatePopupMenu() {
                 for (id, label) in [
@@ -1298,8 +1366,12 @@ impl App {
                     (200, "Edit\tCtrl+E"),
                     (201, "Save\tCtrl+S"),
                     (203, "Read\tCtrl+Enter"),
+                    (232, "Previous editable block\tAlt+Up"),
+                    (233, "Next editable block\tAlt+Down"),
                     (204, "Open notes folder"),
                     (205, "Choose folder\tCtrl+O"),
+                    (240, "Toggle file tree\tCtrl+Shift+E"),
+                    (241, "Choose Explorer folder…\tCtrl+Shift+O"),
                     (206, "Hide to tray\tCtrl+H"),
                     (208, "Rename note\tF2"),
                     (209, "Move note to trash"),
@@ -1314,20 +1386,31 @@ impl App {
                     (218, "Clear find\tEsc"),
                     (207, "Quit"),
                 ] {
-                    if self.options.editor_mode && id >= 211 {
-                        continue;
-                    }
-                    if id == 214 && self.error.is_none() {
-                        continue;
-                    }
-                    if !self.options.editor_mode
-                        && !(self.options.inline_edit && [201, 202].contains(&id))
-                        && ![204, 205, 206, 207, 211, 212, 213, 214, 215, 216, 217, 218]
-                            .contains(&id)
+                    if (232..=233).contains(&id)
+                        && (!self.options.inline_edit || self.inline.control.is_none())
                     {
                         continue;
                     }
-                    let label = if !self.options.editor_mode && id == 205 {
+                    if self.options.editor_mode && (211..=218).contains(&id) {
+                        continue;
+                    }
+                    if id == 214 && self.status_detail().is_none() {
+                        continue;
+                    }
+                    if !self.options.editor_mode
+                        && !(self.options.inline_edit && matches!(id, 200..=203 | 232 | 233))
+                        && ![
+                            204, 205, 206, 207, 211, 212, 213, 214, 215, 216, 217, 218, 240, 241,
+                        ]
+                        .contains(&id)
+                    {
+                        continue;
+                    }
+                    let label = if self.options.inline_edit && id == 200 {
+                        "Edit visible block\tCtrl+E"
+                    } else if self.options.inline_edit && id == 203 {
+                        "Finish editing block\tCtrl+Enter"
+                    } else if !self.options.editor_mode && id == 205 {
                         "Open Markdown…\tCtrl+O"
                     } else {
                         label
@@ -1338,8 +1421,6 @@ impl App {
                 if self.options.inline_edit && self.state.inline_draft.is_some() {
                     let _ = AppendMenuW(menu, MF_STRING, 219, w!("Discard active draft…"));
                 }
-                let mut point = POINT::default();
-                let _ = GetCursorPos(&mut point);
                 let _ = SetForegroundWindow(self.hwnd);
                 let command = TrackPopupMenu(
                     menu,
@@ -1361,6 +1442,16 @@ impl App {
                 }
             }
         }
+    }
+    fn input_composing(&self) -> bool {
+        self.inline
+            .control
+            .as_ref()
+            .is_some_and(crate::inline::Paragraph::composing)
+            || self
+                .editor
+                .as_ref()
+                .is_some_and(crate::editor::Editor::composing)
     }
     fn start_edit(&mut self) {
         if !self.options.editor_mode {
@@ -1424,7 +1515,13 @@ impl App {
     }
     fn finish_edit(&mut self) -> bool {
         if let Some(editor) = self.editor.as_mut() {
-            editor.sync();
+            if let Err(error) = editor.sync() {
+                self.error = Some(error.to_string());
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+                return false;
+            }
             if editor.buffer.dirty() {
                 let answer = unsafe {
                     MessageBoxW(
@@ -1465,19 +1562,23 @@ impl App {
     }
     unsafe fn click(&mut self, x: f32, y: f32) {
         unsafe {
+            let region = self.hover_region((x, y));
+            if !matches!(region, 3 | 4) && self.input_composing() {
+                return;
+            }
+            if self.editor.is_none()
+                && x >= self.content_x()
+                && y >= 106.0
+                && y <= self.height - 46.0
+            {
+                let _ = SetFocus(Some(self.hwnd));
+            }
             if y < 43.0 {
-                if x < if self.options.editor_mode { 44.0 } else { 72.0 } {
-                    if !self.options.editor_mode {
-                        self.choose_markdown();
-                        return;
-                    }
-                    if !self.finish_edit() {
-                        return;
-                    }
-                    self.library = !self.library;
-                    self.reflow();
-                    self.animate();
-                } else if self.options.editor_mode && (48.0..78.0).contains(&x) {
+                if region == 0 {
+                    self.toggle_tree();
+                } else if !self.options.editor_mode && region == 1 {
+                    self.choose_markdown();
+                } else if self.options.editor_mode && region == 1 {
                     if self.editor.is_some() {
                         if self.save_edit() {
                             self.editor = None;
@@ -1486,16 +1587,16 @@ impl App {
                     } else {
                         self.start_edit();
                     }
-                } else if self.options.inline_edit && (86.0..116.0).contains(&x) {
+                } else if self.options.inline_edit && region == 2 {
                     self.new_inline_note();
-                } else if self.options.editor_mode && (86.0..116.0).contains(&x) {
+                } else if self.options.editor_mode && region == 2 {
                     self.new_note();
-                } else if x > self.width - 42.0 {
+                } else if region == 5 {
                     let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
-                } else if x > self.width - 78.0 {
+                } else if region == 4 {
                     self.state.light = !self.state.light;
                     self.animate();
-                } else if x > self.width - 114.0 {
+                } else if region == 3 {
                     self.state.pinned = !self.state.pinned;
                     let _ = SetWindowPos(
                         self.hwnd,
@@ -1512,13 +1613,14 @@ impl App {
                     );
                     let _ = InvalidateRect(Some(self.hwnd), None, false);
                 }
-            } else if self.error.is_some() && y > self.height - 42.0 {
+            } else if self.status_detail().is_some() && y > self.height - 42.0 {
                 self.show_error();
-            } else if self.library && x < 160.0 && y >= 112.0 {
-                self.select(self.library_scroll + ((y - 112.0) / 48.0) as usize);
+            } else if region == 6 {
+                self.choose_tree_folder();
             } else if self.open_image_at(x, y) {
                 // The owned image window handled this click.
             } else if self.options.inline_edit
+                && !self.notes.is_empty()
                 && y >= 106.0
                 && y <= self.height - 46.0
                 && x >= self.content_x()
@@ -1533,6 +1635,7 @@ impl App {
         }
     }
     fn refresh_notes(&mut self) {
+        self.refresh_tree();
         if !self.options.editor_mode {
             if let Some(path) = self.options.file.clone() {
                 self.open_markdown(path, false);
@@ -1551,14 +1654,12 @@ impl App {
                     .as_ref()
                     .and_then(|p| self.notes.iter().position(|n| &n.path == p))
                     .unwrap_or(0);
-                if self.editor.is_none() {
+                if let Some(editor) = &mut self.editor {
+                    editor.refresh_disk_notice();
+                } else {
                     if self.notes.is_empty() {
-                        self.scene = Scene::new(
-                            &Document::parse(
-                                "# Your quiet corner\n\nUse + to create a note or choose a folder with Ctrl+O.",
-                            ),
-                            &self.fonts,
-                        );
+                        self.scene =
+                            Scene::new(&Document::parse(self.options.welcome()), &self.fonts);
                         self.images.clear();
                         self.reflow();
                     }
@@ -1569,8 +1670,6 @@ impl App {
                         self.images.clear();
                         self.reflow();
                     }
-                } else {
-                    self.error = Some("Source changed — Save checks for conflicts".into());
                 }
                 unsafe {
                     let _ = InvalidateRect(Some(self.hwnd), None, false);
@@ -1647,11 +1746,11 @@ impl App {
             let b = n.bounds;
             serde_json::json!({"x":b.x,"y":b.y,"width":b.width,"height":b.height,"shape":format!("{:?}",n.shape)})
         }).collect();
-        serde_json::json!({"image_open":self.image_popup.is_some_and(crate::image_viewer::is_view),"inline":self.inline_metrics(),"diagram_prepared":self.scene.diagram_prepared,"diagram_rendered":self.scene.diagrams.len(),"diagram_nodes":diagram_nodes,"diagram_arrows":self.scene.diagrams.iter().map(|d|d.arrows.len()).sum::<usize>(),"diagram_geometry":diagram_geometry,"table_geometry":table_geometry,"backend":"Direct2D + DirectWrite", "layout":"gpui-pretext 0.6.2", "notes":self.notes.len(),
+        serde_json::json!({"tree":self.tree_metrics(),"image_open":self.image_popup.is_some_and(crate::image_viewer::is_view),"inline":self.inline_metrics(),"diagram_prepared":self.scene.diagram_prepared,"diagram_rendered":self.scene.diagrams.len(),"diagram_nodes":diagram_nodes,"diagram_arrows":self.scene.diagrams.iter().map(|d|d.arrows.len()).sum::<usize>(),"diagram_geometry":diagram_geometry,"table_geometry":table_geometry,"backend":"Direct2D + DirectWrite", "layout":"gpui-pretext 0.6.2", "notes":self.notes.len(),
             "font_measurements":self.fonts.measurements.get(),"prepare_blocks":self.scene.prepare_passes,
             "layout_passes":self.scene.layout_passes,"paint_count":self.paints,"animation_active":self.motion.active(),
             "lines":self.scene.lines.len(),"width_dip":self.width,"height_dip":self.height,
-            "selected":self.notes.get(self.selected).map(|n| &n.title),"read_only":!self.options.editor_mode && !self.options.inline_edit,"scroll":self.scroll,"pinned":self.state.pinned,"light":self.state.light,"hint":self.reading_hint(),"scroll_thumb_top":crate::viewer::Scrollbar::new(self.scene.height,self.height).map(|bar|bar.thumb_top(self.scroll)),"scroll_thumb_size":crate::viewer::Scrollbar::new(self.scene.height,self.height).map(|bar|bar.thumb),"scale":self.scale,"zoom":self.state.zoom,"find_count":self.search_hits.len(),"find_index":self.search_index,"find_active":!self.search_query.is_empty(),"error":self.error,"table_cells":self.scene.cells.len(),"images":self.scene.images.len(),"styled_runs":self.scene.lines.iter().map(|l|l.runs.iter().filter(|r|r.style.bold||r.style.italic||r.style.code||r.style.link.is_some()||r.style.strike).count()).sum::<usize>()})
+            "selected":self.notes.get(self.selected).map(|n| &n.title),"read_only":!self.options.editor_mode && !self.options.inline_edit,"scroll":self.scroll,"pinned":self.state.pinned,"light":self.state.light,"hint":self.reading_hint(),"scroll_thumb_top":crate::viewer::Scrollbar::new(self.scene.height,self.height).map(|bar|bar.thumb_top(self.scroll)),"scroll_thumb_size":crate::viewer::Scrollbar::new(self.scene.height,self.height).map(|bar|bar.thumb),"scale":self.scale,"zoom":self.state.zoom,"find_count":self.search_hits.len(),"find_index":self.search_index,"find_active":!self.search_query.is_empty(),"error":self.status_detail(),"table_cells":self.scene.cells.len(),"images":self.scene.images.len(),"styled_runs":self.scene.lines.iter().map(|l|l.runs.iter().filter(|r|r.style.bold||r.style.italic||r.style.code||r.style.link.is_some()||r.style.strike).count()).sum::<usize>()})
     }
 }
 
@@ -1673,8 +1772,17 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
             }
             return DefWindowProcW(hwnd, msg, w, l);
         };
+        if let Some(result) = app.tree_message(msg, w, l) {
+            return result;
+        }
         match msg {
             WM_ERASEBKGND => LRESULT(1),
+            WM_PRINTCLIENT => {
+                if let Err(error) = app.print_client(HDC(w.0 as *mut _)) {
+                    eprintln!("print client: {error}");
+                }
+                LRESULT(0)
+            }
             WM_PAINT => {
                 let mut paint = PAINTSTRUCT::default();
                 BeginPaint(hwnd, &mut paint);
@@ -1689,7 +1797,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 app.width = (l.0 as u32 & 0xffff) as f32 / app.scale;
                 app.height = ((l.0 as u32 >> 16) & 0xffff) as f32 / app.scale;
                 if app.width > 0.0 && app.height > 0.0 {
-                    if let Some(target) = &app.target
+                    if let Some(crate::canvas::Target::Window(target)) = &app.target
                         && target
                             .Resize(&D2D_SIZE_U {
                                 width: (app.width * app.scale) as u32,
@@ -1699,6 +1807,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     {
                         app.target = None;
                         app.brush = None;
+                        app.images.clear();
                     }
                     if let Some(editor) = &app.editor {
                         editor.resize(app.width, app.height, app.scale);
@@ -1798,7 +1907,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     && x > if app.options.editor_mode || app.options.inline_edit {
                         120.0
                     } else {
-                        76.0
+                        82.0
                     }
                     && x < right - 118.0
                 {
@@ -1901,15 +2010,6 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     app.change_zoom(zoom);
                     return LRESULT(0);
                 }
-                if app.library && app.hover.0 < 160.0 {
-                    app.library_scroll = if delta < 0.0 {
-                        (app.library_scroll + 1).min(app.notes.len().saturating_sub(1))
-                    } else {
-                        app.library_scroll.saturating_sub(1)
-                    };
-                    let _ = InvalidateRect(Some(hwnd), None, false);
-                    return LRESULT(0);
-                }
                 app.scroll = (app.scroll - delta / 120.0 * 72.0)
                     .clamp(0.0, (app.scene.height - (app.height - 160.0)).max(0.0));
                 let _ = InvalidateRect(Some(hwnd), None, false);
@@ -1930,10 +2030,13 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                         app.reflow();
                         app.animate();
                     }
-                    0x09 if app.options.editor_mode => {
-                        app.library = !app.library;
-                        app.reflow();
-                        app.animate();
+                    0x09 => {
+                        if app.library {
+                            app.focus_tree();
+                        } else {
+                            app.toggle_tree();
+                        }
+                        let _ = InvalidateRect(Some(hwnd), None, false);
                     }
                     0x72 if !app.options.editor_mode => {
                         app.step_find(GetKeyState(0x10) < 0);
@@ -1942,6 +2045,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                         let _ = PostMessageW(Some(hwnd), WM_COMMAND, WPARAM(208), LPARAM(0));
                     }
                     0x74 => {
+                        app.refresh_tree();
                         if app.options.editor_mode {
                             let index = app.selected;
                             app.select(index);
@@ -2005,7 +2109,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 app.repaint_inline_child();
                 LRESULT(0)
             }
-            inline_host::PROBE if app.options.inline_edit && app.options.metrics_file.is_some() => {
+            inline_host::PROBE
+                if app.options.metrics_file.is_some()
+                    && (app.options.inline_edit || w.0 == inline_host::CAPTURE_PARENT) =>
+            {
                 app.inline_probe(w.0, l.0);
                 LRESULT(0)
             }
@@ -2052,17 +2159,33 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 app.refresh_notes();
                 LRESULT(0)
             }
+            0x8009 => {
+                app.refresh_tree();
+                LRESULT(0)
+            }
             crate::desktop::TRAY_MESSAGE => {
                 if l.0 as u32 == WM_LBUTTONDBLCLK {
                     let _ = ShowWindow(hwnd, SW_RESTORE);
                     let _ = SetForegroundWindow(hwnd);
                 } else if l.0 as u32 == WM_RBUTTONUP {
-                    app.actions_menu();
+                    let mut point = POINT::default();
+                    if GetCursorPos(&mut point).is_ok() {
+                        app.actions_menu(point);
+                    }
                 }
                 LRESULT(0)
             }
-            WM_RBUTTONUP => {
-                app.actions_menu();
+            WM_CONTEXTMENU => {
+                let mut point = POINT {
+                    x: l.0 as i16 as i32,
+                    y: (l.0 >> 16) as i16 as i32,
+                };
+                if point.x == -1 && point.y == -1 {
+                    // Keyboard invocation: anchor the menu to the originating pane.
+                    point = POINT { x: 12, y: 12 };
+                    let _ = ClientToScreen(HWND(w.0 as *mut _), &mut point);
+                }
+                app.actions_menu(point);
                 LRESULT(0)
             }
             WM_COMMAND => {
@@ -2072,6 +2195,19 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     if w.0 >> 16 == 0x0300 {
                         let _ = PostMessageW(Some(hwnd), inline_host::SYNC, WPARAM(0), LPARAM(0));
                     }
+                    return LRESULT(0);
+                }
+                // Child notifications still update draft recovery. User commands may
+                // neither save preedit nor move focus away from its owning control.
+                if command >= 200 && app.input_composing() {
+                    return LRESULT(0);
+                }
+                if app.options.inline_edit && matches!(command, 200 | 232 | 233) {
+                    app.edit_block(match command {
+                        232 => BlockMove::Previous,
+                        233 => BlockMove::Next,
+                        _ => BlockMove::Visible,
+                    });
                     return LRESULT(0);
                 }
                 if app.options.inline_edit && command == 202 {
@@ -2094,7 +2230,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     app.confirm_discard_inline();
                     return LRESULT(0);
                 }
-                if app.options.inline_edit && command == 220 {
+                if app.options.inline_edit && matches!(command, 203 | 220) {
                     app.end_inline_paragraph();
                     return LRESULT(0);
                 }
@@ -2103,7 +2239,11 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                 {
                     return LRESULT(0);
                 }
-                if command == 211 {
+                if command == 240 {
+                    app.toggle_tree();
+                } else if command == 241 {
+                    app.choose_tree_folder();
+                } else if command == 211 {
                     let zoom = app.state.zoom + 0.1;
                     app.change_zoom(zoom);
                 } else if command == 212 {
@@ -2125,11 +2265,19 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     app.choose_markdown();
                 } else if command == 204 {
                     crate::desktop::open_folder(hwnd, &app.options.notes_dir);
-                } else if command == 205 && app.finish_edit() {
-                    if let Some(path) = crate::desktop::choose_folder(hwnd) {
-                        app.options.notes_dir = path;
-                        app.refresh_notes();
-                        app.persist();
+                } else if command == 205 {
+                    match crate::desktop::choose_folder(hwnd, &app.options.notes_dir) {
+                        Ok(Some(path)) if app.finish_edit() => {
+                            app.tree = FileTree::new(path.clone());
+                            app.state.tree_root = Some(app.tree.root.clone());
+                            app.options.notes_dir = path;
+                            app.refresh_notes();
+                            app.persist();
+                        }
+                        Ok(_) => {}
+                        Err(error) => {
+                            app.error = Some(format!("Could not open folder picker: {error}"))
+                        }
                     }
                 } else if command == 206 {
                     if app.tray_available {
@@ -2296,7 +2444,7 @@ pub fn run(options: Options) -> Result<()> {
             },
             w!("RustyNote.Native"),
             w!("Rusty Note"),
-            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX,
+            WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_CLIPCHILDREN,
             position.left,
             position.top,
             position.right - position.left,
@@ -2330,6 +2478,7 @@ pub fn run(options: Options) -> Result<()> {
             );
             let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
             let _ = SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()));
+            app.install_tree()?;
             app.reflow();
             app.restore_inline_control();
             app.animate();
@@ -2342,6 +2491,8 @@ pub fn run(options: Options) -> Result<()> {
         let _tray = tray;
         let mut watched = (*ptr).borrow().options.notes_dir.clone();
         let mut watch = crate::desktop::Watch::new(&watched).ok();
+        let mut tree_root = (*ptr).borrow().tree.root.clone();
+        let mut tree_watch = crate::desktop::Watch::tree(&tree_root).ok();
         let mut message = MSG::default();
         loop {
             if !IsWindow(Some(hwnd)).as_bool() {
@@ -2356,20 +2507,45 @@ pub fn run(options: Options) -> Result<()> {
                 watched = directory;
                 watch = crate::desktop::Watch::new(&watched).ok();
             }
-            if let Some(watch) = &watch {
+            let root = (*ptr).borrow().tree.root.clone();
+            if root != tree_root {
+                tree_root = root;
+                tree_watch = crate::desktop::Watch::tree(&tree_root).ok();
+            }
+            let handles: Vec<_> = watch
+                .iter()
+                .chain(tree_watch.iter())
+                .map(crate::desktop::Watch::handle)
+                .collect();
+            if !handles.is_empty() {
                 let wait = MsgWaitForMultipleObjectsEx(
-                    Some(&[watch.handle()]),
+                    Some(&handles),
                     u32::MAX,
                     QS_ALLINPUT,
                     MWMO_INPUTAVAILABLE,
                 );
-                if wait.0 == 0 {
-                    watch.rearm();
-                    SendMessageW(hwnd, 0x8006, None, None);
+                if wait == WAIT_FAILED {
+                    watch = None;
+                    tree_watch = None;
+                } else if (wait.0 as usize) < handles.len() {
+                    if wait.0 == 0 && watch.is_some() {
+                        if !watch.as_ref().is_some_and(crate::desktop::Watch::rearm) {
+                            watch = None;
+                        }
+                        SendMessageW(hwnd, 0x8006, None, None);
+                    } else {
+                        if !tree_watch
+                            .as_ref()
+                            .is_some_and(crate::desktop::Watch::rearm)
+                        {
+                            tree_watch = None;
+                        }
+                        SendMessageW(hwnd, 0x8009, None, None);
+                    }
                     continue;
                 }
             }
-            if watch.is_some() {
+            if !handles.is_empty() {
                 // A sent message can wake the wait without leaving a queued message.
                 // GetMessage would then block past directory notifications; Peek returns
                 // us to the native handle wait without an idle polling/render loop.
@@ -2382,22 +2558,45 @@ pub fn run(options: Options) -> Result<()> {
             } else if GetMessageW(&mut message, None, 0, 0).0 <= 0 {
                 break;
             }
-            if message.message == WM_KEYDOWN && GetKeyState(0x11) < 0 {
-                let command = match message.wParam.0 {
-                    0x5a if (*ptr).borrow().options.inline_edit => Some(230),
-                    0x59 if (*ptr).borrow().options.inline_edit => Some(231),
-                    0x46 => Some(215),
-                    0x45 => Some(200),
-                    0x53 => Some(201),
-                    0x4e => Some(202),
-                    0x0d => Some(203),
-                    0x4f => Some(205),
-                    0x48 => Some(206),
-                    0xBB | 0x6B => Some(211),
-                    0xBD | 0x6D => Some(212),
-                    0x30 | 0x60 => Some(213),
-                    _ => None,
+            let ctrl = message.message == WM_KEYDOWN
+                && GetKeyState(VK_CONTROL.0 as i32) < 0
+                && GetKeyState(VK_MENU.0 as i32) >= 0;
+            let block_arrow = message.message == WM_SYSKEYDOWN
+                && message.lParam.0 & (1 << 29) != 0
+                && GetKeyState(VK_CONTROL.0 as i32) >= 0
+                && GetKeyState(VK_SHIFT.0 as i32) >= 0
+                && matches!(message.wParam.0, 0x26 | 0x28);
+            if (ctrl || block_arrow)
+                && (message.hwnd == hwnd || IsChild(hwnd, message.hwnd).as_bool())
+            {
+                let app = (*ptr).borrow();
+                let command = if block_arrow {
+                    app.inline
+                        .control
+                        .as_ref()
+                        .filter(|c| c.hwnd == message.hwnd)
+                        .map(|_| if message.wParam.0 == 0x26 { 232 } else { 233 })
+                } else {
+                    match message.wParam.0 {
+                        0x5a if app.options.inline_edit => Some(230),
+                        0x59 if app.options.inline_edit => Some(231),
+                        0x46 => Some(215),
+                        0x45 if GetKeyState(0x10) < 0 => Some(240),
+                        0x45 => Some(200),
+                        0x53 => Some(201),
+                        0x4e => Some(202),
+                        0x0d => Some(203),
+                        0x4f if GetKeyState(0x10) < 0 => Some(241),
+                        0x4f => Some(205),
+                        0x48 => Some(206),
+                        0xBB | 0x6B => Some(211),
+                        0xBD | 0x6D => Some(212),
+                        0x30 | 0x60 => Some(213),
+                        _ => None,
+                    }
                 };
+                let command = command.filter(|_| !app.input_composing());
+                drop(app);
                 if let Some(command) = command {
                     SendMessageW(hwnd, WM_COMMAND, Some(WPARAM(command)), None);
                     continue;
@@ -2414,6 +2613,37 @@ pub fn run(options: Options) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn sidebar_fixture_keeps_mixed_markdown_at_normal_and_narrow_widths() {
+        let fonts = Fonts {
+            factory: unsafe { DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED).unwrap() },
+            formats: RefCell::new(HashMap::new()),
+            measurements: Cell::new(0),
+        };
+        let doc = Document::parse(include_str!("../tests/fixtures/file-tree/projects/Plan.md"));
+        for zoom in [1.0, 1.4] {
+            let mut scene = Scene::with_zoom(&doc, &fonts, zoom);
+            let measured = fonts.measurements.get();
+            for width in [780.0, 360.0, 340.0] {
+                let content = width - crate::file_tree::sidebar_width(width) - 68.0;
+                scene.reflow(content);
+                assert_eq!(fonts.measurements.get(), measured);
+                assert!(scene.height.is_finite());
+                assert_eq!(scene.cells.len(), 6);
+                assert!(
+                    scene
+                        .cells
+                        .iter()
+                        .all(|cell| cell.x + cell.width <= content + 0.1)
+                );
+                for kind in [Kind::Quote, Kind::Code, Kind::Table] {
+                    assert!(scene.lines.iter().any(|line| line.kind == kind));
+                }
+                assert_eq!(scene.find("Final paragraph").len(), 1);
+                assert_eq!(scene.find("한국어").len(), 1);
+            }
+        }
+    }
     #[test]
     fn mermaid_uses_directwrite_and_keeps_literal_fallback_at_narrow_width() {
         let fonts = Fonts {

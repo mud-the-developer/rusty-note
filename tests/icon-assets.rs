@@ -25,6 +25,15 @@ fn windows_icon_has_eight_rgba_png_sizes_and_an_rgba_master() {
 }
 
 #[test]
+fn readme_icon_is_available_in_the_portable_package() {
+    let readme = include_str!("../README.md");
+    let release = include_str!("../.github/workflows/release.yml");
+    assert!(readme.contains("src=\"assets/rusty-note.png\""));
+    assert!(release.contains("Copy-Item assets/rusty-note.png out/package/assets/"));
+    assert!(!include_bytes!("../assets/rusty-note.png").is_empty());
+}
+
+#[test]
 fn public_source_png_contains_only_image_and_color_chunks() {
     let source = include_bytes!("../assets/icon-source.png");
     assert_eq!(&source[..8], b"\x89PNG\r\n\x1a\n");

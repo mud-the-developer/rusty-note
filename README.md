@@ -1,19 +1,61 @@
-# Rusty Note
+<p align="center">
+  <img src="assets/rusty-note.png" width="112" height="112" alt="Rusty Note app icon">
+</p>
+
+<h1 align="center">Rusty Note</h1>
+
+<p align="center">
+  <strong>A quiet corner for your Markdown.</strong><br>
+  Native sticky notes for Windows and macOS
+</p>
+
+<p align="center">
+  <a href="https://github.com/mud-the-developer/rusty-note/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Windows_portable-v1.1.0-C77B4A?style=flat-square" alt="Windows portable v1.1.0"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-57504A?style=flat-square" alt="Windows 10 and 11 x64">
+  <img src="https://img.shields.io/badge/built_with-Rust-C77B4A?style=flat-square" alt="Built with Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-57504A?style=flat-square" alt="MIT license"></a>
+</p>
+
+<p align="center">
+  <a href="#download">Download</a> ·
+  <a href="#macos">macOS</a> ·
+  <a href="#quick-start">Windows quick start</a> ·
+  <a href="#a-folder-tree-at-your-side">File tree</a> ·
+  <a href="#shortcuts">Shortcuts</a> ·
+  <a href="#your-source-stays-yours">Source safety</a> ·
+  <a href="#build--validate">Build</a>
+</p>
+
+---
 
 **Rusty Note** is a native Markdown sticky note for **Windows and macOS**. Pin a
 note above other windows, edit its text and check off tasks. The original `.md`
 changes only when you save. Both apps use the same Rust document and storage
 code; neither uses a browser, WebView, Electron or JavaScript.
 
+## Windows at a glance
+
+| | Made for the way you keep notes |
+| :--- | :--- |
+| **Read & write** | Click rendered text to edit it in place. Keep surrounding Markdown rendered. |
+| **Browse & switch** | Expand folders in the left file tree and open a Markdown note without leaving the app. |
+| **Keep it close** | Pin a note above other windows. Drag the header; resize the edges. |
+| **Make it yours** | Copper accents, warm-paper / charcoal themes, and adjustable reading size. |
+| **Stay native** | Rust + Win32, Direct2D + DirectWrite. No browser, WebView, Electron, JavaScript runtime or GPUI framework. |
+
 ## Download
 
 **macOS (Apple Silicon):** [Rusty Note 1.1.0 DMG and checksum](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.1.0). This build is not notarized; see [first launch](#macos).
 
-[Download the Windows portable release](https://github.com/mud-the-developer/rusty-note/releases/latest).
-Compare the zip's SHA256 with `SHA256SUMS.txt`, extract it and run `rusty-note.exe`.
-The executable is **unsigned**; SmartScreen may warn. Checksums verify integrity,
-not publisher identity. No installer, autostart change or automatic updater.
-The zip includes the executable, this README, `LICENSE` and `THIRD_PARTY_NOTICES.txt`.
+**Windows (x64):** [Rusty Note 1.1.0 portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/download/v1.1.0/rusty-note-v1.1.0-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/mud-the-developer/rusty-note/releases/download/v1.1.0/SHA256SUMS.txt).
+
+Compare the zip's SHA256 with `SHA256SUMS.txt`, extract it, and run `rusty-note.exe`.
+Windows 10/11 **x64**. No installer, autostart change or automatic updater.
+The zip includes the executable, this README and its icon, `LICENSE`, and
+`THIRD_PARTY_NOTICES.txt`.
+
+> **Unsigned executable:** SmartScreen may warn. Checksums verify integrity,
+> not publisher identity.
 
 ## macOS
 
@@ -46,9 +88,9 @@ open rusty-note-1.1.0-macos-arm64.dmg
 ```
 
 The build names the DMG and portable zip for the executable’s architecture.
-The macOS CI workflow collects them and the DMG checksum as artifacts; the
-published v1.0.1 GitHub Release is Windows-only. For development without an
-install, run `cargo run --locked -- path/to/note.md`.
+The macOS CI workflow collects them and the DMG checksum as artifacts. Windows
+and macOS use separate release tags. For development without an install, run
+`cargo run --locked -- path/to/note.md`.
 
 - **⌘N** creates a note beside the current file, or in `~/Documents/Rusty Note`.
   Click the pin to keep it on top, or the half-circle to switch light/dark paper.
@@ -69,59 +111,106 @@ install, run `cargo run --locked -- path/to/note.md`.
 
 [macOS validation](docs/macos-validation.md)
 
-## Windows: use a sticky note
+## Quick start
+
+On Windows, open a note or point the file tree at a folder:
 
 ```powershell
 .\rusty-note.exe "C:\path\note.md"
+.\rusty-note.exe --notes-dir "C:\path\notes"
 ```
 
-Or run without arguments: **Open / Ctrl+O**, drop a `.md`, or **+ / Ctrl+N** for a
-new note. New notes are created beside the open note; with no open note the default
-is `%USERPROFILE%\Documents\Rusty Note`. Existing filenames are never overwritten.
-Drag the header to move the note and resize its edges. **P** pins it above other
-windows; **T / ◐** switches warm-paper/charcoal themes.
+Or launch without arguments: **Open / Ctrl+O** opens a Markdown file, dropping a `.md`
+also works, and **New note / Ctrl+N** creates a note. New notes are created beside the
+open note. With no note open, they go in the Explorer root (initially
+`%USERPROFILE%\Documents\Rusty Note`). Existing filenames are never overwritten.
+
+### A folder tree at your side
+
+- The left **Explorer** is a Windows tree view. Folders appear before `.md` files.
+  Click a folder to expand or collapse it; click a note to open it. The active note
+  stays marked while you move keyboard selection elsewhere.
+- **… / Ctrl+Shift+O** opens the Windows folder picker without replacing the open
+  note. Opening a nested note keeps that root; opening a file outside it switches
+  the tree to the new file's parent.
+- The **sidebar button / Ctrl+Shift+E** shows or hides the sidebar. Its width adapts to the window;
+  hide it for more writing room in a narrow sticky note. Root and visibility are remembered.
+- Wheel over the tree to scroll it independently. With tree focus, arrow keys
+  navigate without opening a file; **Enter / Space** opens the selection.
+  **Tab / Esc** returns focus to the document.
+- Native filesystem notifications refresh the tree; **F5** retries a scan and
+  reloads clean document content. Dirty work is never silently replaced.
+
+Navigation only: no tree-based file moves, deletion or renaming. Collapsed folders
+are not scanned; symlinks/junctions, `.git` and the local note trash are skipped.
+Expanded scans are bounded to 4,096 filesystem entries and 24 folder levels;
+choose a smaller root if a limit is reached.
 
 ### Edit where you read
 
-- Click ordinary paragraphs, ATX headings or simple list/task text to edit there.
-  Surrounding blocks stay rendered; input updates working Markdown immediately.
-- Select text and use **Ctrl+B / Ctrl+I** for bold/italic. Plain punctuation,
-  cross-style replacement, empty blocks and Enter/new paragraphs are supported.
-  Edited text blocks get canonical Markdown spelling; unedited document bytes,
-  structural prefixes and surrounding line endings are kept.
-- **Esc** finishes the current block. **Ctrl+Z / Ctrl+Y** use native active-block
-  undo/redo, then bounded block/task history. Undo history is not kept across restart.
-- Click a task box to toggle its Markdown check state. Task changes share the same
-  working draft, undo and explicit Save flow; clicking does not autosave the original.
+Click an ordinary paragraph, ATX heading or simple list/task, or press **Ctrl+E**
+to edit the first supported block in view. Surrounding blocks stay rendered.
+**Alt+↓ / Alt+↑** moves the editor to the next or previous supported block without
+changing the intervening Markdown. **Ctrl+Enter** returns to reading without saving.
+Select text and use **Ctrl+B / Ctrl+I** for bold/italic. Plain punctuation,
+cross-style replacement, empty blocks and Enter/new paragraphs are supported.
+Edited text blocks get canonical Markdown spelling; unedited document bytes,
+structural prefixes and surrounding line endings are kept.
+
+- While composing Korean, the native input method owns Enter and Esc. Unconfirmed
+  input is not written into the original; finish or cancel composition before
+  saving or moving blocks. Cancelling leaves unchanged Markdown spelling intact.
+  Replacing a selection inside bold or italic text keeps its emphasis, even when
+  the IME temporarily gives the replacement the plain style of a preceding space.
+- Outside composition, **Esc** finishes the current block. **Ctrl+Z / Ctrl+Y**
+  use native active-block undo/redo, then bounded block/task history.
+- Click a task box to toggle its Markdown state. Task changes share the working
+  draft, undo and explicit Save flow; clicking does not autosave the original.
 - Click a local image for an owned native viewer. Wheel zooms, drag/arrows pan,
-  Home/Space fits, and Esc closes only the image window.
-- **Ctrl+S / Save** explicitly commits the original. Leaving dirty work offers
-  Save / Discard / Cancel. Input that cannot safely become Markdown is retained
-  and original Save is blocked rather than writing stale source.
+  Home/Space fits, and Esc closes only that image window.
+- **Ctrl+S / Save** commits the original. Switching notes with dirty work offers
+  **Save / Discard / Cancel**. Input that cannot safely become Markdown is retained;
+  original Save is blocked rather than writing stale source.
 
-This is a **basic block editor**, not a complete rich-text/WYSIWYG Markdown suite.
-Inline links/code/strike, nested/complex structures, tables, code blocks and diagrams
-may need the opt-in source editor. Such content remains rendered/preserved rather
-than being silently flattened. Existing nested styles render; unsupported editing
-is clearly refused. This is not Tinta or Obsidian parity.
+> This is a **basic block editor**, not a complete rich-text/WYSIWYG Markdown suite.
+> Inline links/code/strike, nested/complex structures, tables, code blocks and
+> diagrams may need the opt-in source editor. Unsupported editing is clearly
+> refused, not silently flattened. Existing nested styles render. This is not
+> Tinta or Obsidian parity.
 
-### Read comfortably
+### Shortcuts
 
-**Ctrl++ / Ctrl+- / Ctrl+0**, Ctrl+wheel and the menu set 80–160% document text size.
-**Ctrl+F**, F3 / Shift+F3 and Esc find, navigate and clear matching-line marks.
-Search is literal, ASCII-case-insensitive, bounded to 512 query bytes / 4096 hits;
-no regex, image-alt or cross-block search. Resize reuses measured font advances.
+| Action | Shortcut |
+| :--- | :--- |
+| Open / new / save | **Ctrl+O** / **Ctrl+N** / **Ctrl+S** |
+| Toggle file tree | **Ctrl+Shift+E** |
+| Choose Explorer folder | **Ctrl+Shift+O** |
+| Bold / italic | **Ctrl+B** / **Ctrl+I** |
+| Undo / redo | **Ctrl+Z** / **Ctrl+Y** |
+| Edit visible block / finish block | **Ctrl+E** / **Ctrl+Enter** or **Esc** |
+| Previous / next editable block | **Alt+↑** / **Alt+↓** while editing |
+| Find / next / previous | **Ctrl+F** / **F3** / **Shift+F3** |
+| Text size / reset | **Ctrl++**, **Ctrl+-**, **Ctrl+wheel** / **Ctrl+0** |
+| Reload clean content & refresh tree | **F5** |
+| Pin / switch theme | **P** / **T**, when the document owns keyboard focus |
+| Hide to tray | **Ctrl+H** |
 
-External original changes refresh a clean view but never silently replace a dirty
-draft. **F5** reloads clean content; dirty work must first be saved/discarded.
-Click the colored status for complete error details.
+Reading size ranges from **80–160%**; resizing reuses measured font advances.
+Search is literal and ASCII-case-insensitive, bounded to 512 query bytes / 4,096
+hits. No regex, image-alt or cross-block search. **Esc** clears search when no
+block/tree action has focus. Click the colored status for complete document errors.
 
-## Windows: working copies and source safety
+## Your source stays yours
 
 Editing changes memory and an app-local recovery draft, **not the original per key**.
 A bounded 500 ms edit-triggered checkpoint keeps completed drafts recoverable after
 restart. Explicit Save keeps `.md.bak`, syncs a temporary replacement and checks
 for detected external changes under a cooperating `.md.rusty-lock`.
+External original changes refresh a clean view but never silently replace a dirty draft.
+
+<details>
+<summary><strong>Recovery files, conflict checks & limits</strong></summary>
+
 Non-cooperating writers remain an optimistic race, not a filesystem transaction.
 A stale lock needs manual review; do not delete it blindly.
 
@@ -133,6 +222,8 @@ be lost on a crash. Source/input companion publication is not one atomic transac
 inconsistent recovery is retained and visibly blocked, not guessed or overwritten.
 Power-loss, exotic filesystems and multi-instance coordination are not guaranteed.
 
+</details>
+
 ## Windows: reader and advanced source modes
 
 ```powershell
@@ -140,42 +231,59 @@ Power-loss, exotic filesystems and multi-instance coordination are not guarantee
 .\rusty-note.exe --editor --notes-dir "C:\path\notes"
 ```
 
-`--read-only` keeps the former non-mutating reader and `sticker-state.json`.
-`--editor` keeps the native full-source editor/library and `state.json`: Ctrl+E
-edits, Ctrl+S saves, Ctrl+Enter returns to reading, Ctrl+N creates, F2 renames.
-That legacy mode has explicit Save and backups, not the inline draft checkpoint UI.
+`--read-only` is the non-mutating reader with `sticker-state.json`.
+`--editor` is the native full-source editor with `state.json`: **Ctrl+E** edits,
+**Ctrl+S** saves, **Ctrl+Enter** returns to reading, **Ctrl+N** creates, and **F2**
+renames. Source input temporarily fills the document area; opening the tree first
+finishes source editing through its existing Save / Discard / Cancel flow.
+That mode has explicit Save and backups, not the inline draft checkpoint UI.
+Folder notifications check the open file against the exact bytes last opened or
+saved. Updating a different note or writing the editor's own backup does not
+raise a conflict; a changed or unreadable original still blocks Save.
+
 Choose only one mode. `--inline-edit` remains an alias for the default editable mode.
 `--state-file PATH`, `--notes-dir PATH`, `--light` and `--reduced-motion` are also available.
+In source mode, **Ctrl+O** chooses the notes folder rather than a single file.
 
 ## Windows: rendering and limits
 
-The shared native renderer supports headings, bold/italic/strike/code, guarded
+The native Windows renderer supports headings, bold/italic/strike/code, guarded
 web/mail links, lists/tasks, quotes, rules, aligned wrapping tables and bounded local
 images. Fenced Mermaid supports a bounded `graph`/`flowchart` TD/TB/LR subset with
-real DirectWrite labels. Unsupported/unfit Mermaid remains searchable code; no
+real DirectWrite labels. Unsupported/unfit Mermaid remains searchable code—no
 browser, diagram editor or script execution is introduced.
-[Exact Mermaid limits](docs/mermaid-validation.md).
+[Exact Mermaid limits →](docs/mermaid-validation.md)
+
+<details>
+<summary><strong>Supported sizes & known limitations</strong></summary>
 
 - UTF-8 notes without NUL, maximum 2 MiB; an active inline block is bounded to
   8,192 UTF-16 units. Unsupported/over-limit native input is not silently saved.
 - Local image paths must remain under the note directory; maximum 8 MiB / 4 million
   pixels each, bounded caches. No remote images, SVG, math or syntax highlighting.
 - Tables use equal-width columns; very narrow cells can clip. No horizontal table
-  scrolling. Complex Markdown editing uses the source mode, not an HTML round-trip.
-- Physical Korean IME/TSF, clipboard interoperability, complete accessibility,
-  long-session/multi-instance behavior and mixed-DPI transitions need more testing.
+  scrolling. Complex Markdown editing uses source mode, not an HTML round-trip.
+- The Explorer uses the system's accessible tree and tree items. The custom-drawn
+  document surface is not a full accessibility implementation. [Installed Microsoft
+  Korean IME checks](docs/v1-validation.md#installed-microsoft-korean-ime-dubeolsik-and-hanja)
+  cover Dubeolsik composition and the Hanja candidate window. Physical keyboard
+  mappings, other IMEs, screen readers, clipboard interoperability, long sessions,
+  multiple instances and mixed-DPI transitions still need testing.
 - Large-document/repeated-load stress and broad optimization are intentionally
-  deferred until after v1. Short local idle samples are not budget compliance.
+  deferred. Short local idle samples are not budget compliance.
+
+</details>
 
 [`gpui-pretext` 0.6.2](https://docs.rs/gpui-pretext/0.6.2/gpui_pretext/) is a pinned,
-third-party Rust port of [chenglou/pretext](https://github.com/chenglou/pretext), not
-an official Rust edition. Production document measurement uses actual DirectWrite
-layouts. RichEdit owns native input/layout; exact renderer/fallback/DPI parity is
-not claimed. The icon and light/dark copper palette are embedded/shared.
+third-party Rust port of [chenglou/pretext](https://github.com/chenglou/pretext),
+**not an official Rust edition**. Production document measurement uses actual
+DirectWrite layouts. RichEdit owns native input/layout; exact renderer/fallback/DPI
+parity is not claimed. The folded-paper app icon is embedded in the executable,
+window and tray. Toolbar icons are drawn with Direct2D, not a symbol font.
 
-## Windows: build and essential validation
+## Build & validate
 
-Rust 1.99+, Windows MSVC tools and SDK:
+Windows build tested with Rust 1.99, the MSVC tools and the Windows SDK.
 
 ```powershell
 cargo fmt --check
@@ -183,17 +291,25 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --locked --release
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-v1.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-sidebar.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-korean-edit.ps1
 ```
 
-The short v1 smoke uses isolated `target/` note copies, normal/narrow light/dark
-owned-window captures, edit/newline/task/undo/recovery/Save/image/new-note checks
-and brief real idle CPU/memory/paint observations. It never validates against user
-notes. Generated output remains in `target/` or `out/`.
-[Release validation](docs/v1-validation.md) · [Post-v1 plan](docs/v1-plan.md).
+Validation uses isolated `target/` note copies, normal/narrow light/dark owned-window
+captures, editor/Save/recovery checks and actual idle CPU/memory/paint observations.
+It never validates against user notes. Generated output stays in `target/` or `out/`.
+[Release validation](docs/v1-validation.md) · [Sidebar validation](docs/sidebar-validation.md) ·
+[Post-v1 plan](docs/v1-plan.md)
 
 Windows `v*` tags rerun Cargo checks/build and publish the portable zip + SHA256SUMS.
 Normal non-v0 Windows tags are stable; v0 and hyphenated Windows tags are pre-releases. Downloaded
 assets are checksum-checked separately; publication alone is not a runtime test.
 
-[Changelog](CHANGELOG.md) · [Architecture](docs/architecture.md) ·
-[Third-party notices](THIRD_PARTY_NOTICES.txt) · MIT license.
+---
+
+<p align="center">
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="docs/architecture.md">Architecture</a> ·
+  <a href="THIRD_PARTY_NOTICES.txt">Third-party notices</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>

@@ -90,8 +90,12 @@ inside `.rusty-note-trash`. No background source save/deletion was introduced.
 Completed 220ms motions kill their timer; idle blocks. A directory notification
 handle joins the message wait via MsgWaitForMultipleObjectsEx, not a polling timer.
 Refresh preserves selection paths and never discards an active editor buffer.
-Tray hide is allowed only after icon registration; double-click restores. Native
-folder and rename prompts are separate Win32 windows/dialogs.
+Tray hide is allowed only after icon registration; double-click restores. The
+Explorer is a `SysTreeView32` child; `FileTree` bounds directory scans and supplies
+the hierarchy, while the control owns selection, scrolling and accessibility.
+File activation still goes through the same dirty-note decision as opening a file.
+The file and folder pickers use `IFileOpenDialog` with filesystem results; Cancel
+is distinct from a shell error. Rename uses a separate Win32 prompt.
 
 App ownership is stored in window data, freed at WM_NCDESTROY; the main loop checks
 window lifetime before dereferencing it. RefCell reentrant callbacks fall back to

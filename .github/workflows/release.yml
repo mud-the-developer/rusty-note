@@ -19,22 +19,35 @@ jobs:
       - name: Package portable Windows x64 release
         shell: pwsh
         run: |
-          $version = '${{ github.ref_name }}'
-          $cargoVersion = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"').Matches.Groups[1].Value
-          if ($version -ne "v$cargoVersion") { throw 'Version tag does not match Cargo.toml' }
+          $version = $env:GITHUB_REF_NAME
+          $pattern = '^version = "([^"]+)"'
+          $match = Select-String -Path Cargo.toml -Pattern $pattern
+          $cargoVersion = $match.Matches.Groups[1].Value
+          if ($version -ne "v$cargoVersion") {
+            throw 'Version tag does not match Cargo.toml'
+          }
           New-Item -ItemType Directory -Force out/package | Out-Null
-          Copy-Item target/release/rusty-note.exe,README.md,LICENSE,THIRD_PARTY_NOTICES.txt out/package/
-          Compress-Archive -Path out/package/* -DestinationPath "out/rusty-note-$version-windows-x64.zip"
-          $hash = (Get-FileHash "out/rusty-note-$version-windows-x64.zip" -Algorithm SHA256).Hash.ToLower()
-          "$hash  rusty-note-$version-windows-x64.zip" | Set-Content "out/SHA256SUMS.txt" -Encoding ascii
+          $files = @(
+            'target/release/rusty-note.exe', 'README.md',
+            'LICENSE', 'THIRD_PARTY_NOTICES.txt'
+          )
+          Copy-Item $files out/package/
+          New-Item -ItemType Directory -Force out/package/assets | Out-Null
+          Copy-Item assets/rusty-note.png out/package/assets/
+          $zip = "out/rusty-note-$version-windows-x64.zip"
+          Compress-Archive -Path out/package/* -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          $file = Split-Path -Leaf $zip
+          "$hash  $file" | Set-Content "out/SHA256SUMS.txt" -Encoding ascii
       - name: Publish stable release or pre-release
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $version = '${{ github.ref_name }}'
+          $version = $env:GITHUB_REF_NAME
           $releaseFlags = @('--latest')
           if ($version -like 'v0.*' -or $version.Contains('-')) {
             $releaseFlags = @('--prerelease', '--latest=false')
           }
-          gh release create $version out/*.zip out/SHA256SUMS.txt --title "Rusty Note $version" --generate-notes @releaseFlags
+          gh release create $version "out/rusty-note-$version-windows-x64.zip" out/SHA256SUMS.txt `
+            --verify-tag --title "Rusty Note $version for Windows (x64)" --generate-notes @releaseFlags

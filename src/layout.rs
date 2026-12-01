@@ -1123,6 +1123,62 @@ mod tests {
         }
     }
     #[test]
+    fn sidebar_fixture_preserves_parser_blocks_and_cached_reflow() {
+        let meter = Meter(Cell::new(0));
+        let doc = Document::parse(include_str!("../tests/fixtures/file-tree/projects/Plan.md"));
+        let mut scene = Scene::new(&doc, &meter);
+        let calls = meter.0.get();
+        for window in [780.0, 360.0, 340.0, 780.0] {
+            let width = window - crate::file_tree::sidebar_width(window) - 68.0;
+            scene.reflow(width);
+            assert_eq!(scene.cells.len(), 6);
+            assert!(
+                scene
+                    .cells
+                    .iter()
+                    .all(|cell| cell.x + cell.width <= width + 0.1)
+            );
+            assert_eq!(scene.find("Final paragraph").len(), 1);
+            assert_eq!(scene.find("한국어").len(), 1);
+            assert!(
+                scene
+                    .lines
+                    .iter()
+                    .any(|line| line.runs.iter().any(|run| run.style.bold))
+            );
+            assert_eq!(meter.0.get(), calls);
+        }
+    }
+    #[test]
+    fn sidebar_toggle_keeps_unicode_link_hits_and_task_source_ranges() {
+        let source = include_str!("../tests/fixtures/file-tree/meeting-notes.md");
+        let doc = Document::parse(source);
+        let markers: Vec<_> = doc
+            .blocks
+            .iter()
+            .filter_map(|b| b.task.as_ref())
+            .map(|task| (&source[task.marker.clone()], task.checked))
+            .collect();
+        assert_eq!(markers, [(" ", false), ("x", true)]);
+
+        let meter = Meter(Cell::new(0));
+        let mut scene = Scene::new(&doc, &meter);
+        let measured = meter.0.get();
+        let full = 340.0 - 56.0;
+        let split = 340.0 - crate::file_tree::sidebar_width(340.0) - 68.0;
+        for width in [split, full, split] {
+            scene.reflow(width);
+            let hits = scene.find("회의록");
+            assert_eq!(hits.len(), 1);
+            let link = &scene.lines[hits[0].lines[0]];
+            assert_eq!(
+                scene.link_at(link.x + 1.0, link.y + link.height / 2.0),
+                Some("https://example.org/minutes")
+            );
+            assert_eq!(meter.0.get(), measured);
+        }
+    }
+    #[test]
     fn rusty_theme_fixture_wraps_all_text_surfaces_without_remeasurement() {
         let meter = Meter(Cell::new(0));
         let doc = Document::parse(include_str!("../tests/fixtures/rusty-theme.md"));

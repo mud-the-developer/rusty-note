@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.1.0 — Windows x64 portable
+
+- Replace the painted Explorer rows with a Windows tree view. Folder expansion,
+  selection, focus and scrolling use the native control in all three modes.
+  Selecting a file with the arrow keys does not open it; Enter or a click does.
+- Use the Windows Common Item Dialog for Markdown files and workspace folders.
+  **Ctrl+Shift+O** chooses an Explorer root without switching notes. The
+  editable first-run screen offers New and Open; without an open file, New uses
+  the selected workspace.
+- Support native `WM_PRINTCLIENT` capture of the document and image window without
+  copying the desktop, adding an idle timer or reusing bitmaps across Direct2D targets.
+- Keep Korean IME composition in the native input control. Intermediate input does
+  not become saved Markdown, and cancelling an unchanged composition preserves the
+  original emphasis spelling. The full-source editor rejects incomplete UTF-16.
+- Start in-place editing with Ctrl+E, move between editable blocks with Alt+Up/Down
+  and return to reading with Ctrl+Enter without saving the original.
+- Replace the pixel-art app/tray icon with an original folded note and copper bookmark;
+  toolbar actions use a matching set of DPI-scaled Direct2D icons.
+- Fix the full-source editor's false external-change warning after its own Save
+  or another file's update. Genuine changes to the open file still block Save.
+
 ## 1.1.0 — native macOS port
 
 - Add an AppKit sticky note with block/source editing, tasks, pinning, native Find,
@@ -8,7 +29,7 @@
 - Package the Finder `.app` in a drag-to-Applications DMG with a SHA-256 sidecar;
   keep the portable zip as an alternative. Test copying, ejecting, launching the
   installed app and removing the test copy. The [Apple Silicon release](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.1.0)
-  is ad hoc signed, not notarized. Published Windows releases are unchanged.
+  is ad hoc signed, not notarized, and uses a separate release tag.
 
 ## 1.0.1 — first published editable native Markdown sticky notes
 

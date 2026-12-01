@@ -4,7 +4,7 @@
 use crate::{
     document::{Document, Kind},
     draft::{SaveOutcome, Session},
-    inline_projection::{MAX_PARAGRAPH_UNITS, Projection},
+    inline_projection::{MAX_PARAGRAPH_UNITS, Projection, Style, Styled},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -31,7 +31,122 @@ pub struct Active {
     pub selection: Range<usize>,
     pub error: Option<String>,
     epoch: u64,
-    initial_source: String,
+    initial: Option<Projection>,
+    before_composition: Option<BeforeComposition>,
+}
+
+#[derive(Clone, Debug)]
+struct BeforeComposition {
+    input: Vec<u16>,
+    error: Option<String>,
+}
+
+impl Active {
+    pub(crate) fn begin_composition(&mut self) {
+        if self.before_composition.is_none() {
+            self.before_composition = Some(BeforeComposition {
+                input: std::mem::take(&mut self.input),
+                error: self.error.take(),
+            });
+        }
+    }
+}
+
+/// Preedit text can inherit its unstyled left neighbour in RichEdit. A replacement
+/// wholly inside one emphasis run keeps that run's style. For an insertion exactly
+/// at a style boundary, or a mixed selection, the native insertion format wins.
+fn composition_style(
+    projection: &Projection,
+    before: &[u16],
+    after: &[u16],
+    native: &[Styled],
+) -> Option<(Range<usize>, Style)> {
+    let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
+    let tail = before[start..]
+        .iter()
+        .rev()
+        .zip(after[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let old_end = before.len() - tail;
+    let new_end = after.len() - tail;
+    if new_end == start {
+        return None;
+    }
+    // A shared high or low surrogate is not an independent text boundary.
+    let start = if start > 0 && (0xdc00..=0xdfff).contains(&after[start]) {
+        start - 1
+    } else {
+        start
+    };
+    let shared_low =
+        usize::from(new_end < after.len() && (0xdc00..=0xdfff).contains(&after[new_end]));
+    let old_end = old_end + shared_low;
+    let inserted = start..new_end + shared_low;
+    let run = projection.runs.iter().find(|r| {
+        if old_end == start {
+            r.utf16.start < start && start < r.utf16.end
+        } else {
+            r.utf16.start <= start && old_end <= r.utf16.end
+        }
+    })?;
+    if run.style == Style::default()
+        || native
+            .iter()
+            .filter(|r| r.utf16.start < inserted.end && inserted.start < r.utf16.end)
+            .all(|r| r.style == run.style)
+    {
+        return None;
+    }
+    Some((inserted, run.style))
+}
+
+fn with_replacement_style(native: &[Styled], change: Range<usize>, style: Style) -> Vec<Styled> {
+    let mut result: Vec<Styled> = Vec::with_capacity(native.len() + 2);
+    let mut push = |range: Range<usize>, style| {
+        if range.is_empty() {
+            return;
+        }
+        if let Some(last) = result.last_mut().filter(|r| r.style == style) {
+            last.utf16.end = range.end;
+        } else {
+            result.push(Styled {
+                utf16: range,
+                style,
+            });
+        }
+    };
+    for Styled {
+        utf16,
+        style: current,
+    } in native
+    {
+        push(utf16.start..utf16.end.min(change.start), *current);
+        push(
+            utf16.start.max(change.start)..utf16.end.min(change.end),
+            style,
+        );
+        push(utf16.start.max(change.end)..utf16.end, *current);
+    }
+    result
+}
+
+fn matches_snapshot(
+    projection: &Projection,
+    text: &str,
+    styles: &[crate::inline_projection::Styled],
+) -> bool {
+    projection.text == text
+        && projection
+            .runs
+            .chunk_by(|a, b| a.style == b.style)
+            .map(|runs| {
+                (
+                    runs[0].utf16.start..runs[runs.len() - 1].utf16.end,
+                    runs[0].style,
+                )
+            })
+            .eq(styles.iter().map(|run| (run.utf16.clone(), run.style)))
 }
 
 #[derive(Serialize, Deserialize)]
@@ -50,6 +165,8 @@ struct ParagraphInput {
     source: String,
     utf16: Vec<u16>,
     selection: Range<usize>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pending: bool,
 }
 
 struct Change {
@@ -188,10 +305,11 @@ impl Note {
         self.active = Some(Active {
             source,
             input: projection.text.encode_utf16().collect(),
-            initial_source: projection.source.clone(),
+            initial: None,
             projection,
             selection: 0..0,
             error: None,
+            before_composition: None,
             epoch: self.session.edit_version(),
         });
         Ok(())
@@ -280,6 +398,7 @@ impl Note {
             .active
             .as_mut()
             .ok_or_else(|| invalid("No active text block"))?;
+        active.before_composition = None;
         active.input = input;
         active.selection = selection;
         active.error = Some(error);
@@ -293,8 +412,7 @@ impl Note {
         styles: Option<&[crate::inline_projection::Styled]>,
     ) -> io::Result<bool> {
         self.ready()?;
-        let prefix = self.continuation_prefix();
-        let newline = self.newline();
+        // No Markdown parsing, serialization or working-copy edits during preedit.
         if input.len() > MAX_PARAGRAPH_UNITS
             || input.contains(&0)
             || selection.start > selection.end
@@ -306,10 +424,15 @@ impl Note {
             .active
             .as_mut()
             .ok_or_else(|| invalid("No active paragraph"))?;
+        if composing {
+            active.begin_composition();
+        }
         active.input = input;
         active.selection = selection;
         if composing {
-            active.error = Some("Native composition pending; input retained".into());
+            active
+                .error
+                .get_or_insert_with(|| "Native composition pending; input retained".into());
             return Ok(false);
         }
         if active.epoch != self.session.edit_version()
@@ -319,12 +442,44 @@ impl Note {
             active.error = Some("Stale source coordinates; input retained".into());
             return Ok(false);
         }
+        let before = match active.before_composition.take() {
+            Some(before) if before.input == active.input => {
+                // A cancelled or identical result keeps the exact spelling and prior
+                // pending state, not any transient underline/format from the IME.
+                active.error = before.error;
+                return Ok(false);
+            }
+            before => before,
+        };
+        let prefix = self.continuation_prefix();
+        let newline = self.newline();
+        let active = self.active.as_mut().unwrap();
         let edit = String::from_utf16(&active.input)
             .map_err(|_| "Incomplete UTF-16 input retained".to_owned())
             .and_then(|text| {
                 if let Some(styles) = styles {
-                    let projected = Projection::from_native_in(&text, styles, newline, &prefix)
-                        .map_err(str::to_owned)?;
+                    let corrected = before
+                        .as_ref()
+                        .filter(|b| b.error.is_none())
+                        .and_then(|b| {
+                            composition_style(&active.projection, &b.input, &active.input, styles)
+                        })
+                        .map(|(range, style)| with_replacement_style(styles, range, style));
+                    let styles = corrected.as_deref().unwrap_or(styles);
+                    if matches_snapshot(&active.projection, &text, styles) {
+                        return Ok(None);
+                    }
+                    // An undo returning to the activation snapshot restores the
+                    // exact Markdown spelling, not a canonicalized equivalent.
+                    let projected = match active
+                        .initial
+                        .as_ref()
+                        .filter(|p| matches_snapshot(p, &text, styles))
+                    {
+                        Some(initial) => initial.clone(),
+                        None => Projection::from_native_in(&text, styles, newline, &prefix)
+                            .map_err(str::to_owned)?,
+                    };
                     if projected.source == active.projection.source {
                         Ok(None)
                     } else {
@@ -351,7 +506,8 @@ impl Note {
                     return Ok(false);
                 }
                 active.source.end = active.source.end - old_length + edit.projected.source.len();
-                active.projection = edit.projected;
+                let previous = std::mem::replace(&mut active.projection, edit.projected);
+                active.initial.get_or_insert(previous);
                 active.epoch = self.session.edit_version();
                 active.error = None;
                 Ok(true)
@@ -381,10 +537,12 @@ impl Note {
             self.active = active;
             return Err(error);
         }
-        if let Some(active) = active {
+        if let Some(active) = active
+            && let Some(initial) = active.initial
+        {
             self.record(Change {
                 start: active.source.start,
-                before: active.initial_source,
+                before: initial.source,
                 after: active.projection.source,
             });
         }
@@ -522,6 +680,7 @@ impl Note {
                 source: active.projection.source.clone(),
                 utf16: active.input.clone(),
                 selection: active.selection.clone(),
+                pending: active.error.is_some(),
             }),
         };
         let bytes = serde_json::to_vec(&input)?;
@@ -585,12 +744,13 @@ impl Note {
             let projected = decoded.is_ok_and(|text| text == projection.text);
             self.active = Some(Active {
                 source: input.range,
-                initial_source: projection.source.clone(),
+                initial: None,
                 projection,
                 input: input.utf16,
                 selection: input.selection,
-                error: (!projected)
+                error: (input.pending || !projected)
                     .then(|| "Recovered unprojected input; repair before Save".into()),
+                before_composition: None,
                 epoch: self.session.edit_version(),
             });
         }

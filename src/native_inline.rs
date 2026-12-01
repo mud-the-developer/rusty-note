@@ -1,4 +1,4 @@
-//! Experimental main-window paragraph integration; the default reader stays unchanged.
+//! Bind the active RichEdit paragraph to the rendered document and its recovery draft.
 use super::*;
 use crate::{inline::Paragraph, inline_projection::byte_to_utf16, inline_session};
 use std::ops::Range;
@@ -8,6 +8,7 @@ pub(super) const SYNC: u32 = WM_APP + 0x20;
 pub(super) const PROBE: u32 = WM_APP + 0x21;
 pub(super) const PAINT: u32 = WM_APP + 0x22;
 pub(super) const CHECKPOINT: usize = 3;
+pub(super) const CAPTURE_PARENT: usize = 6;
 
 #[derive(Default)]
 pub(super) struct InlineState {
@@ -15,9 +16,10 @@ pub(super) struct InlineState {
     pub control: Option<Paragraph>,
     pub timer: bool,
     pub(super) blocked: bool,
-    composing: bool,
+    pub(super) composing: bool,
     external_change: bool,
     layout: Option<[i32; 6]>,
+    layout_deferred: bool,
     viewport: Option<(u32, u32, u32)>,
     paint_queued: bool,
     force_style: bool,
@@ -26,6 +28,12 @@ fn failure(message: impl ToString) -> windows::core::Error {
     windows::core::Error::new(E_FAIL, message.to_string())
 }
 impl App {
+    fn inline_composing(&self) -> bool {
+        self.inline
+            .control
+            .as_ref()
+            .is_some_and(Paragraph::composing)
+    }
     pub(super) fn queue_inline_paint(&mut self) {
         if self.inline.control.is_some() && !self.inline.paint_queued {
             // Restore the GDI child after a D2D parent update, outside nested paint.
@@ -91,8 +99,13 @@ impl App {
             return;
         }
         let result = (|| -> Result<()> {
-            fs::create_dir_all(&self.options.notes_dir).map_err(failure)?;
-            let path = crate::edit::create_note(&self.options.notes_dir).map_err(failure)?;
+            let directory = self
+                .notes
+                .get(self.selected)
+                .and_then(|note| note.path.parent())
+                .unwrap_or(&self.tree.root);
+            fs::create_dir_all(directory).map_err(failure)?;
+            let path = crate::edit::create_note(directory).map_err(failure)?;
             self.open_markdown(path, true);
             self.start_empty_tail();
             Ok(())
@@ -101,7 +114,7 @@ impl App {
             self.inline_error(error);
         }
     }
-    fn start_empty_tail(&mut self) {
+    pub(super) fn start_empty_tail(&mut self) {
         if !self.end_inline_paragraph() {
             return;
         }
@@ -181,6 +194,9 @@ impl App {
             let Some(control) = &self.inline.control else {
                 return Ok(());
             };
+            if control.composing() {
+                return Ok(());
+            }
             let selection = control.selection();
             control.toggle_style(bold)?;
             if !selection.is_empty() {
@@ -194,6 +210,9 @@ impl App {
         }
     }
     pub(super) fn undo_inline(&mut self, redo: bool) {
+        if self.inline_composing() {
+            return;
+        }
         if let Some(control) = &self.inline.control
             && if redo {
                 control.can_redo()
@@ -273,10 +292,10 @@ impl App {
         self.error = Some(error.to_string());
         self.inline_invalidate();
     }
-    fn focus_inline_control(&self) {
+    pub(super) fn focus_inline_control(&self) {
         if let Some(control) = &self.inline.control {
             unsafe {
-                if IsWindowVisible(control.hwnd).as_bool() {
+                if IsWindowVisible(control.hwnd).as_bool() && !control.composing() {
                     let _ = SetFocus(Some(control.hwnd));
                     SendMessageW(control.hwnd, 0x00b7, None, None); // EM_SCROLLCARET
                 }
@@ -528,47 +547,59 @@ impl App {
         if !self.sync_inline() {
             return;
         }
-        let result = (|| -> Result<()> {
-            let (source, caret) = self.hit_inline(x, y)?;
-            if self
-                .inline
-                .note
-                .as_ref()
-                .and_then(|note| note.active.as_ref())
-                .is_some_and(|active| active.source == source)
-                && let Some(control) = self.inline.control.as_ref()
-            {
-                if !self.inline.note.as_ref().unwrap().pending() {
-                    control.select(caret..caret)?;
-                }
-                unsafe {
-                    let _ = SetFocus(Some(control.hwnd));
-                }
-                return Ok(());
-            }
-            if !self.end_inline_paragraph() {
-                return Err(failure(
-                    "Pending paragraph input must be repaired before moving",
-                ));
-            }
-            self.ensure_inline_note()?;
-            self.inline
-                .note
-                .as_mut()
-                .unwrap()
-                .activate(source)
-                .map_err(failure)?;
-            self.rebuild_inline_scene();
-            self.show_inline_control(Some(caret..caret))
-        })();
+        let result = self
+            .hit_inline(x, y)
+            .and_then(|(source, caret)| self.activate_inline_range(source, caret));
         if let Err(error) = result {
             self.inline_error(error);
         }
+    }
+    pub(super) fn activate_inline_range(
+        &mut self,
+        source: Range<usize>,
+        caret: usize,
+    ) -> Result<()> {
+        if self.inline_composing() {
+            return Err(failure("Finish IME composition before moving"));
+        }
+        if let Some(note) = &self.inline.note
+            && note
+                .active
+                .as_ref()
+                .is_some_and(|active| active.source == source)
+            && let Some(control) = &self.inline.control
+        {
+            if !note.pending() {
+                control.select(caret..caret)?;
+            }
+            self.focus_inline_control();
+            return Ok(());
+        }
+        if !self.end_inline_paragraph() {
+            return Err(failure(
+                "Pending paragraph input must be repaired before moving",
+            ));
+        }
+        self.ensure_inline_note()?;
+        self.inline
+            .note
+            .as_mut()
+            .unwrap()
+            .activate(source)
+            .map_err(failure)?;
+        self.rebuild_inline_scene();
+        self.show_inline_control(Some(caret..caret))
     }
     pub(super) fn position_inline(&mut self) {
         let Some(control) = &self.inline.control else {
             return;
         };
+        // In particular, hiding or moving focus away from a clipped composing
+        // child could complete/cancel its IME. Apply the latest layout after END.
+        self.inline.layout_deferred = control.composing();
+        if self.inline.layout_deferred {
+            return;
+        }
         let Some(origin) = self.active_origin() else {
             return;
         };
@@ -702,12 +733,30 @@ impl App {
             else {
                 return Err(failure("Native input has no working-copy binding"));
             };
+            // START, result and END can all precede our queued EN_CHANGE handler.
+            // The last committed snapshot still owns the replacement's emphasis.
+            let missed_start =
+                control.take_composition_start() && !composing && !self.inline.composing;
+            if missed_start {
+                active.begin_composition();
+            }
             let force_style = std::mem::take(&mut self.inline.force_style);
-            if !force_style && active.input == input && self.inline.composing == composing {
+            if !missed_start
+                && !force_style
+                && active.input == input
+                && self.inline.composing == composing
+            {
+                if selection.start > selection.end || selection.end > input.len() {
+                    return Err(failure("Invalid native paragraph selection"));
+                }
                 active.selection = selection;
+                if !composing && self.inline.layout_deferred {
+                    self.position_inline();
+                }
                 return Ok(());
             }
-            self.inline.composing = composing;
+            let ended = std::mem::replace(&mut self.inline.composing, composing) && !composing
+                || missed_start;
             let styles = if composing {
                 Ok(Vec::new())
             } else {
@@ -732,7 +781,9 @@ impl App {
             if !composing {
                 if active.error.is_some() {
                     control.show_unprojected()?;
-                } else {
+                } else if changed || force_style || ended {
+                    // Cancellation can leave transient native formatting behind.
+                    // Reapply the retained projection only after composition ends.
                     control.apply_styles(&active.projection)?;
                 }
             }
@@ -785,7 +836,7 @@ impl App {
         true
     }
     pub(super) fn end_inline_paragraph(&mut self) -> bool {
-        if !self.sync_inline() {
+        if self.inline_composing() || !self.sync_inline() {
             return false;
         }
         self.cancel_inline_timer();
@@ -816,16 +867,11 @@ impl App {
         if !self.sync_inline() {
             return false;
         }
-        self.cancel_inline_timer();
-        if self
-            .inline
-            .control
-            .as_ref()
-            .is_some_and(Paragraph::composing)
-        {
+        if self.inline_composing() {
             self.inline_error("Finish IME composition before saving");
             return false;
         }
+        self.cancel_inline_timer();
         let Some(note) = &mut self.inline.note else {
             return !self.inline.blocked;
         };
@@ -847,6 +893,9 @@ impl App {
         }
     }
     fn clear_inline_association(&mut self) -> bool {
+        if self.inline_composing() {
+            return false;
+        }
         let previous = self.state.inline_draft.take();
         if let Err(error) = self.state.save(&self.options.state_file) {
             self.state.inline_draft = previous;
@@ -894,6 +943,9 @@ impl App {
         true
     }
     pub(super) fn confirm_discard_inline(&mut self) {
+        if self.inline_composing() {
+            return;
+        }
         let answer = unsafe {
             MessageBoxW(
                 Some(self.hwnd),
@@ -915,12 +967,7 @@ impl App {
         if !self.sync_inline() {
             return false;
         }
-        if self
-            .inline
-            .control
-            .as_ref()
-            .is_some_and(Paragraph::composing)
-        {
+        if self.inline_composing() {
             self.inline_error("Finish IME composition before leaving this note");
             return false;
         }
@@ -990,7 +1037,7 @@ impl App {
         self.clear_inline_association()
     }
     pub(super) fn prepare_inline_open(&mut self, path: &std::path::Path, explicit: bool) -> bool {
-        if !self.sync_inline() {
+        if self.inline_composing() || !self.sync_inline() {
             return false;
         }
         let same =
@@ -1017,35 +1064,31 @@ impl App {
         }
         true
     }
-    /// Receiver-local WM_PRINTCLIENT: foreign-process HDCs are unreliable for RichEdit.
-    /// Only the explicit diagnostics route can write this bounded, owned client BMP.
-    fn capture_inline_client(&self) -> Result<()> {
-        let control = self
-            .inline
-            .control
-            .as_ref()
-            .ok_or_else(|| failure("No inline control"))?;
+    /// Receiver-local capture: a foreign PrintWindow HDC can omit the entire Direct2D
+    /// canvas while reporting success. Only the explicit metrics route writes these BMPs.
+    fn capture_client(&mut self, hwnd: HWND, suffix: &str) -> Result<()> {
+        use std::io::Write;
         let path = self
             .options
             .metrics_file
             .as_ref()
             .ok_or_else(|| failure("Diagnostics are disabled"))?
-            .with_extension("inline.bmp");
+            .with_extension(suffix);
         unsafe {
             let mut bounds = RECT::default();
-            GetClientRect(control.hwnd, &mut bounds)?;
+            GetClientRect(hwnd, &mut bounds)?;
             let (width, height) = (bounds.right, bounds.bottom);
             if width <= 0 || height <= 0 || i64::from(width) * i64::from(height) > 4_000_000 {
                 return Err(failure("Native client capture exceeds pixel bound"));
             }
             let length = width as usize * height as usize * 4;
-            let screen = GetDC(Some(control.hwnd));
+            let screen = GetDC(Some(hwnd));
             if screen.0.is_null() {
                 return Err(failure("Native client DC unavailable"));
             }
             let memory = CreateCompatibleDC(Some(screen));
             if memory.0.is_null() {
-                ReleaseDC(Some(control.hwnd), screen);
+                ReleaseDC(Some(hwnd), screen);
                 return Err(failure("Capture DC unavailable"));
             }
             let info = BITMAPINFO {
@@ -1063,7 +1106,7 @@ impl App {
             };
             let mut bits = std::ptr::null_mut();
             let bitmap = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0);
-            ReleaseDC(Some(control.hwnd), screen);
+            ReleaseDC(Some(hwnd), screen);
             let bitmap = match bitmap {
                 Ok(bitmap) => bitmap,
                 Err(error) => {
@@ -1082,9 +1125,9 @@ impl App {
                 let _ = DeleteDC(memory);
                 return Err(failure("Capture bitmap selection failed"));
             }
-            let result = {
-                // End the Rust pixel borrow before GDI writes through its own handle.
-                {
+            let result = (|| -> Result<()> {
+                if hwnd != self.hwnd {
+                    // End the Rust pixel borrow before GDI writes through its own handle.
                     let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), length);
                     let background = Palette::new(self.state.light).card;
                     for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -1095,20 +1138,22 @@ impl App {
                             255,
                         ];
                     }
+                    SendMessageW(
+                        hwnd,
+                        WM_PRINTCLIENT,
+                        Some(WPARAM(memory.0 as usize)),
+                        Some(LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize)),
+                    );
+                } else {
+                    self.print_client(memory)?;
                 }
-                SendMessageW(
-                    control.hwnd,
-                    WM_PRINTCLIENT,
-                    Some(WPARAM(memory.0 as usize)),
-                    Some(LPARAM((PRF_CLIENT | PRF_ERASEBKGND) as isize)),
-                );
                 let _ = GdiFlush();
                 // This bitmap still owns the bounded DIB; GDI has completed its writes.
                 let pixels = std::slice::from_raw_parts_mut(bits.cast::<u8>(), length);
                 for pixel in pixels.as_chunks_mut::<4>().0 {
                     pixel[3] = 255;
                 }
-                let mut bmp = vec![0u8; 54];
+                let mut bmp = [0u8; 54];
                 bmp[..2].copy_from_slice(b"BM");
                 bmp[2..6].copy_from_slice(&((54 + length) as u32).to_le_bytes());
                 bmp[10..14].copy_from_slice(&54u32.to_le_bytes());
@@ -1118,9 +1163,13 @@ impl App {
                 bmp[26..28].copy_from_slice(&1u16.to_le_bytes());
                 bmp[28..30].copy_from_slice(&32u16.to_le_bytes());
                 bmp[34..38].copy_from_slice(&(length as u32).to_le_bytes());
-                bmp.extend_from_slice(pixels);
-                fs::write(path, bmp).map_err(failure)
-            };
+                fs::File::create(path)
+                    .and_then(|mut file| {
+                        file.write_all(&bmp)?;
+                        file.write_all(pixels)
+                    })
+                    .map_err(failure)
+            })();
             SelectObject(memory, previous);
             let _ = DeleteObject(HGDIOBJ(bitmap.0));
             let _ = DeleteDC(memory);
@@ -1129,8 +1178,18 @@ impl App {
     }
     pub(super) fn inline_probe(&mut self, action: usize, packed: isize) {
         let result = (|| -> Result<()> {
-            if action == 5 {
-                return self.capture_inline_client();
+            if action == CAPTURE_PARENT {
+                return match packed {
+                    0 => self.capture_client(self.hwnd, "canvas.bmp"),
+                    1 => {
+                        let hwnd = self
+                            .image_popup
+                            .filter(|h| crate::image_viewer::is_view(*h))
+                            .ok_or_else(|| failure("No owned image window"))?;
+                        self.capture_client(hwnd, "image.bmp")
+                    }
+                    _ => Err(failure("Unknown capture surface")),
+                };
             }
             if action == 3 {
                 self.checkpoint_inline();
@@ -1145,6 +1204,9 @@ impl App {
                 .control
                 .as_ref()
                 .ok_or_else(|| failure("No inline control"))?;
+            if action == 5 {
+                return self.capture_client(control.hwnd, "inline.bmp");
+            }
             match action {
                 0 => control
                     .select((packed as usize & 0xffff)..((packed as usize >> 16) & 0xffff))?,

@@ -1,11 +1,15 @@
 //! Native shell integration. No background polling/render timers.
-use std::path::{Path, PathBuf};
+use std::{
+    ffi::OsString,
+    os::windows::ffi::{OsStrExt, OsStringExt},
+    path::{Component, Path, PathBuf, Prefix},
+};
 use windows::{
     Win32::{
         Foundation::*,
         Graphics::Gdi::*,
         Storage::FileSystem::*,
-        System::{Com::CoTaskMemFree, LibraryLoader::GetModuleHandleW},
+        System::{Com::*, LibraryLoader::GetModuleHandleW},
         UI::{Shell::*, WindowsAndMessaging::*},
     },
     core::{PCWSTR, Result, w},
@@ -72,6 +76,20 @@ pub struct Watch {
 }
 impl Watch {
     pub fn new(path: &Path) -> Result<Self> {
+        Self::with_changes(
+            path,
+            false,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
+        )
+    }
+    pub fn tree(path: &Path) -> Result<Self> {
+        Self::with_changes(
+            path,
+            true,
+            FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME,
+        )
+    }
+    fn with_changes(path: &Path, subtree: bool, changes: FILE_NOTIFY_CHANGE) -> Result<Self> {
         let wide: Vec<u16> = path
             .as_os_str()
             .to_string_lossy()
@@ -80,23 +98,15 @@ impl Watch {
             .collect();
         unsafe {
             Ok(Self {
-                handle: FindFirstChangeNotificationW(
-                    PCWSTR(wide.as_ptr()),
-                    false,
-                    FILE_NOTIFY_CHANGE_FILE_NAME
-                        | FILE_NOTIFY_CHANGE_LAST_WRITE
-                        | FILE_NOTIFY_CHANGE_SIZE,
-                )?,
+                handle: FindFirstChangeNotificationW(PCWSTR(wide.as_ptr()), subtree, changes)?,
             })
         }
     }
     pub fn handle(&self) -> HANDLE {
         self.handle
     }
-    pub fn rearm(&self) {
-        unsafe {
-            let _ = FindNextChangeNotification(self.handle);
-        }
+    pub fn rearm(&self) -> bool {
+        unsafe { FindNextChangeNotification(self.handle).is_ok() }
     }
 }
 impl Drop for Watch {
@@ -205,13 +215,27 @@ pub fn fit_window_to_work_area(hwnd: HWND) {
         }
     }
 }
-pub fn open_folder(hwnd: HWND, path: &Path) {
-    let wide: Vec<u16> = path
-        .as_os_str()
-        .to_string_lossy()
-        .encode_utf16()
+/// The shell rejects the verbatim drive and UNC prefixes returned by canonicalize().
+/// Keep the filesystem path unchanged; translate only the name handed to the shell.
+fn shell_path(path: &Path) -> Vec<u16> {
+    let prefix = path.components().next().and_then(|part| match part {
+        Component::Prefix(prefix) => Some(prefix.kind()),
+        _ => None,
+    });
+    let (leader, skip): (&[u16], usize) = match prefix {
+        Some(Prefix::VerbatimDisk(_)) => (&[], 4),
+        Some(Prefix::VerbatimUNC(_, _)) => (&[b'\\' as u16; 2], 8),
+        _ => (&[], 0),
+    };
+    leader
+        .iter()
+        .copied()
+        .chain(path.as_os_str().encode_wide().skip(skip))
         .chain([0])
-        .collect();
+        .collect()
+}
+pub fn open_folder(hwnd: HWND, path: &Path) {
+    let wide = shell_path(path);
     unsafe {
         ShellExecuteW(
             Some(hwnd),
@@ -240,53 +264,69 @@ pub fn open_link(hwnd: HWND, url: &str) {
     }
 }
 pub use crate::viewer::safe_link;
-pub fn choose_markdown(hwnd: HWND) -> Option<PathBuf> {
-    use windows::Win32::UI::Controls::Dialogs::*;
-    unsafe {
-        let mut buffer = vec![0u16; 32768];
-        let filter: Vec<u16> = "Markdown (*.md)\0*.md\0\0".encode_utf16().collect();
-        let mut dialog = OPENFILENAMEW {
-            lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
-            hwndOwner: hwnd,
-            lpstrFilter: PCWSTR(filter.as_ptr()),
-            lpstrFile: windows::core::PWSTR(buffer.as_mut_ptr()),
-            nMaxFile: buffer.len() as u32,
-            lpstrTitle: w!("Open Markdown sticker"),
-            Flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR,
-            ..Default::default()
-        };
-        if !GetOpenFileNameW(&mut dialog).as_bool() {
-            return None;
-        }
-        let len = buffer.iter().position(|c| *c == 0).unwrap_or(buffer.len());
-        Some(PathBuf::from(String::from_utf16_lossy(&buffer[..len])))
-    }
+pub fn choose_markdown(hwnd: HWND, directory: &Path) -> Result<Option<PathBuf>> {
+    pick_path(hwnd, directory, false)
 }
-pub fn choose_folder(hwnd: HWND) -> Option<PathBuf> {
+
+pub fn choose_folder(hwnd: HWND, directory: &Path) -> Result<Option<PathBuf>> {
+    pick_path(hwnd, directory, true)
+}
+
+fn pick_path(hwnd: HWND, directory: &Path, folder: bool) -> Result<Option<PathBuf>> {
     unsafe {
-        let browse = BROWSEINFOW {
-            hwndOwner: hwnd,
-            lpszTitle: w!("Choose your Markdown notes folder"),
-            ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
-            ..Default::default()
-        };
-        let id = SHBrowseForFolderW(&browse);
-        if id.is_null() {
-            return None;
+        let dialog: IFileOpenDialog =
+            CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+        let options = dialog.GetOptions()?
+            | FOS_FORCEFILESYSTEM
+            | FOS_PATHMUSTEXIST
+            | FOS_NOCHANGEDIR
+            | FOS_DONTADDTORECENT;
+        if folder {
+            dialog.SetOptions(options | FOS_PICKFOLDERS)?;
+            dialog.SetTitle(w!("Choose notes folder"))?;
+        } else {
+            dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
+            dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
+                pszName: w!("Markdown (*.md)"),
+                pszSpec: w!("*.md"),
+            }])?;
+            dialog.SetTitle(w!("Open Markdown"))?;
         }
-        let mut buffer = [0u16; 260];
-        let valid = SHGetPathFromIDListW(id, &mut buffer).as_bool();
-        CoTaskMemFree(Some(id as *const _));
-        valid.then(|| {
-            PathBuf::from(String::from_utf16_lossy(
-                &buffer[..buffer.iter().position(|c| *c == 0).unwrap_or(260)],
-            ))
-        })
+        // A first-run or removed workspace may not resolve. Let the shell choose its
+        // normal starting folder in that case; it can still open a different note.
+        let wide = shell_path(directory);
+        let initial: Result<IShellItem> = SHCreateItemFromParsingName(PCWSTR(wide.as_ptr()), None);
+        if let Ok(item) = initial {
+            let _ = dialog.SetFolder(&item);
+        }
+        if let Err(error) = dialog.Show(Some(hwnd)) {
+            if error.code() == windows::core::HRESULT::from_win32(ERROR_CANCELLED.0) {
+                return Ok(None);
+            }
+            return Err(error);
+        }
+        let path = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+        let selected = OsString::from_wide(path.as_wide());
+        CoTaskMemFree(Some(path.as_ptr().cast()));
+        Ok(Some(selected.into()))
     }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_paths_preserve_unicode_drive_and_unc_names() {
+        for (native, shell) in [
+            (r"\\?\C:\회의 & notes", r"C:\회의 & notes"),
+            (r"\\?\UNC\server\share\자료", r"\\server\share\자료"),
+            (r"\\server\share\note", r"\\server\share\note"),
+        ] {
+            assert_eq!(
+                shell_path(Path::new(native)),
+                shell.encode_utf16().chain([0]).collect::<Vec<_>>()
+            );
+        }
+    }
     #[test]
     fn shell_drop_decodes_unicode_and_rejects_multiple_files() {
         let path = PathBuf::from("C:/fixture/한글 스티커.md");

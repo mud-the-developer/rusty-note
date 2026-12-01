@@ -32,6 +32,14 @@ fn main() {
         .expect("Could not start the Windows resource compiler");
     assert!(status.success(), "Could not compile the Rusty Note icon");
     println!("cargo:rustc-link-arg-bin=rusty-note={}", resource.display());
+    if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bin=rusty-note=/MANIFEST:EMBED");
+        println!(concat!(
+            "cargo:rustc-link-arg-bin=rusty-note=/MANIFESTDEPENDENCY:type='win32' ",
+            "name='Microsoft.Windows.Common-Controls' version='6.0.0.0' ",
+            "processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'"
+        ));
+    }
 }
 
 fn build_appkit() {

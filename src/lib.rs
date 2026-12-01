@@ -1,9 +1,14 @@
+#[cfg(windows)]
+mod canvas;
 pub mod diagram;
 pub mod document;
 pub mod draft;
 pub mod edit;
 #[cfg(windows)]
 pub mod editor;
+pub mod file_tree;
+#[cfg(windows)]
+mod ime;
 #[cfg(windows)]
 pub mod inline;
 pub mod inline_projection;

@@ -203,6 +203,137 @@ fn composition_and_unpaired_utf16_never_overwrite_source() {
     assert!(recovered.save_original().is_err());
     assert_eq!(fs::read_to_string(&original).unwrap(), source);
 }
+
+#[test]
+fn hangul_cancel_commit_and_native_undo_keep_exact_markdown() {
+    use rusty_note::inline_projection::{Style, Styled};
+    let source = "\u{feff}😀 __기록__\r\n\r\n보존\r\n";
+    let (original, _, mut note) = setup("hangul-result", source);
+    let spans = paragraphs(source);
+    note.activate(spans[0].clone()).unwrap();
+    let units = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    // Indices are UTF-16, not UTF-8 bytes or scalar counts. The space starts
+    // after the emoji's surrogate pair; the selected Hangul starts at 3.
+    let styles = [
+        Styled {
+            utf16: 0..3,
+            style: Style::default(),
+        },
+        Styled {
+            utf16: 3..5,
+            style: Style {
+                bold: true,
+                italic: false,
+            },
+        },
+    ];
+    let baseline = "😀 기록";
+    assert!(
+        !note
+            .sync_styled(units(baseline), 3..4, false, &styles)
+            .unwrap()
+    );
+    for interim in ["😀 ㅎ록", "😀 하록", "😀 한록"] {
+        assert!(!note.sync_styled(units(interim), 4..4, true, &[]).unwrap());
+        assert_eq!(note.text(), source);
+        assert!(note.save_original().is_err());
+        assert!(note.deactivate().is_err());
+        assert!(note.activate(spans[1].clone()).is_err());
+        assert!(note.undo(false).is_err());
+    }
+    assert!(
+        !note
+            .sync_styled(units(baseline), 3..4, false, &styles)
+            .unwrap()
+    );
+    assert!(!note.pending());
+    assert_eq!(note.active.as_ref().unwrap().selection, 3..4);
+    assert_eq!(note.text(), source);
+    assert!(!note.save_original().unwrap().replaced);
+    assert!(!original.with_extension("md.bak").exists());
+
+    assert!(!note.sync_styled(units("😀 하록"), 4..4, true, &[]).unwrap());
+    // Msftedit may give the preedit/result the plain style of the leading space.
+    let lost_emphasis = [
+        Styled {
+            utf16: 0..4,
+            style: Style::default(),
+        },
+        Styled {
+            utf16: 4..5,
+            style: styles[1].style,
+        },
+    ];
+    assert!(
+        note.sync_styled(units("😀 한록"), 4..4, false, &lost_emphasis)
+            .unwrap()
+    );
+    let working = note.text().to_owned();
+    assert_eq!(working, "\u{feff}😀 **한록**\r\n\r\n보존\r\n");
+    assert_eq!(note.active.as_ref().unwrap().projection.text, "😀 한록");
+    assert_eq!(fs::read_to_string(&original).unwrap(), source);
+    // Native undo/redo sends ordinary styled snapshots, not application undo commands.
+    assert!(
+        note.sync_styled(units(baseline), 3..4, false, &styles)
+            .unwrap()
+    );
+    assert_eq!(note.text(), source);
+    assert!(
+        note.sync_styled(units("😀 한록"), 4..4, false, &styles)
+            .unwrap()
+    );
+    assert_eq!(note.text(), working);
+    assert!(note.save_original().unwrap().replaced);
+    assert_eq!(fs::read_to_string(&original).unwrap(), working);
+    assert_eq!(
+        fs::read_to_string(original.with_extension("md.bak")).unwrap(),
+        source
+    );
+}
+
+#[test]
+fn checkpointed_hangul_preedit_is_not_promoted_on_reopen_or_cancel() {
+    let source = "😀 원본\r\n";
+    let (original, state, mut note) = setup("hangul-checkpoint", source);
+    note.activate(paragraphs(source)[0].clone()).unwrap();
+    let units = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    assert!(note.sync(units("😀 초안"), 3..3, false).unwrap());
+    let working = note.text().to_owned();
+    assert!(!note.sync(units("😀 ㅎ초안"), 2..2, true).unwrap());
+    note.checkpoint().unwrap();
+    let reference = note.reference();
+    drop(note);
+    let mut note = Note::reopen(&original, &state, &reference).unwrap();
+    assert_eq!(note.text(), working);
+    let active = note.active.as_ref().unwrap();
+    assert_eq!(active.input, units("😀 ㅎ초안"));
+    assert_eq!(active.selection, 2..2);
+    assert!(note.pending() && note.save_original().is_err());
+    // A second IME session that is cancelled must not accidentally accept the
+    // previous process's still-uncommitted recovered Hangul.
+    assert!(!note.sync(units("😀 하초안"), 4..4, true).unwrap());
+    assert!(!note.sync(units("😀 ㅎ초안"), 2..2, false).unwrap());
+    assert!(note.pending() && note.save_original().is_err());
+    assert_eq!(note.text(), working);
+    assert_eq!(fs::read_to_string(original).unwrap(), source);
+}
+
+#[test]
+fn an_ime_window_without_inline_preedit_still_checkpoints_as_pending() {
+    let source = "😀 __기록__\n";
+    let (original, state, mut note) = setup("hangul-empty-preedit", source);
+    note.activate(paragraphs(source)[0].clone()).unwrap();
+    let visible = "😀 기록".encode_utf16().collect();
+    assert!(!note.sync_styled(visible, 2..2, true, &[]).unwrap());
+    note.checkpoint().unwrap();
+    let reference = note.reference();
+    drop(note);
+    let mut note = Note::reopen(&original, &state, &reference).unwrap();
+    assert!(note.pending() && note.save_original().is_err());
+    assert_eq!(note.text(), source);
+    assert_eq!(fs::read_to_string(original).unwrap(), source);
+}
+
 #[test]
 fn mixed_fixture_source_ranges_agree_with_rendered_blocks() {
     let source = include_str!("fixtures/inline-sticker.md");
