@@ -198,7 +198,9 @@ foreach($theme in @('dark','light')) {
         if($watched.notes -lt 4){throw 'Native folder watcher did not refresh notes'}
         # Hide/restore only the owned process through the tray callback.
         $null=[NoteProbe]::SendMessageW($hwnd,0x111,[IntPtr]206,[IntPtr]::Zero)
+        if([InlineStickerProbe]::IsWindowVisible($hwnd)){throw 'Hide to tray did not hide the note window'}
         $null=[NoteProbe]::SendMessageW($hwnd,0x8005,[IntPtr]::Zero,[IntPtr]0x203)
+        if(![InlineStickerProbe]::IsWindowVisible($hwnd)){throw 'Tray restore did not show the note window'}
         # Rename uses a native prompt; use PostMessage to avoid blocking this driver.
         $null=[NoteProbe]::PostMessageW($hwnd,0x111,[IntPtr]208,[IntPtr]::Zero)
         Start-Sleep -Milliseconds 300
