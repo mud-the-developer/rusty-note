@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mud-the-developer/rusty-note/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/Windows_portable-v1.2.0-C77B4A?style=flat-square" alt="Windows portable v1.2.0"></a>
+  <a href="https://github.com/mud-the-developer/rusty-note/releases/tag/v1.2.1"><img src="https://img.shields.io/badge/Windows_portable-v1.2.1-C77B4A?style=flat-square" alt="Windows portable v1.2.1"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-57504A?style=flat-square" alt="Windows 10 and 11 x64">
   <img src="https://img.shields.io/badge/built_with-Rust-C77B4A?style=flat-square" alt="Built with Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-57504A?style=flat-square" alt="MIT license"></a>
@@ -47,7 +47,7 @@ code; neither uses a browser, WebView, Electron or JavaScript.
 
 **macOS (Apple Silicon):** [Rusty Note 1.1.0 DMG and checksum](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.1.0). This build is not notarized; see [first launch](#macos).
 
-**Windows (x64):** [Rusty Note 1.2.0 portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.0/rusty-note-v1.2.0-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.0/SHA256SUMS.txt).
+**Windows (x64):** [Rusty Note 1.2.1 portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.1/rusty-note-v1.2.1-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.1/SHA256SUMS.txt).
 
 Compare the zip's SHA256 with `SHA256SUMS.txt`, extract it, and run `rusty-note.exe`.
 Windows 10/11 **x64**. No installer, autostart change or automatic updater.
@@ -293,8 +293,8 @@ browser, diagram editor or script execution is introduced.
 third-party Rust port of [chenglou/pretext](https://github.com/chenglou/pretext),
 **not an official Rust edition**. Production document measurement uses actual
 DirectWrite layouts. RichEdit owns native input/layout; exact renderer/fallback/DPI
-parity is not claimed. The folded-paper app icon is embedded in the executable,
-window and tray. Toolbar icons are drawn with Direct2D, not a symbol font.
+parity is not claimed. The executable, window and tray use the original rust-textured
+pixel-art icon. The toolbar uses separate Direct2D glyphs, not a symbol font.
 
 ## Build & validate
 

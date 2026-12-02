@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.1 — Windows x64 portable
+
+- Restore the v1.0.1 pixel-art app and tray icons. The toolbar glyphs are unchanged.
+
 ## 1.2.0 — Windows x64 portable
 
 - Add **Quick open** (`Ctrl+P`) for recent notes, filenames, folder paths and
