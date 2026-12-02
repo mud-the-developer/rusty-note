@@ -5,8 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const MAX_ENTRIES: usize = 4096;
-const MAX_DEPTH: usize = 24;
+pub(crate) const MAX_ENTRIES: usize = 4096;
+pub(crate) const MAX_DEPTH: usize = 24;
 
 pub fn sidebar_width(window_width: f32) -> f32 {
     (window_width * 0.31).clamp(124.0, 220.0)
@@ -96,20 +96,12 @@ fn append(
             ));
         }
         let name = entry.file_name();
-        if name == ".git" || name == ".rusty-note-trash" {
+        if ignored_name(&name) {
             continue;
         }
         let metadata = entry.metadata()?;
-        if metadata.is_symlink() || reparse_point(&metadata) {
-            continue;
-        }
         let path = entry.path();
-        if metadata.is_dir()
-            || (metadata.is_file()
-                && path
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md")))
-        {
+        if admitted(&path, &metadata) {
             children.push(Entry {
                 expanded: metadata.is_dir() && expanded.contains(&path),
                 path,
@@ -140,16 +132,34 @@ fn append(
     }
     Ok(())
 }
-fn reparse_point(metadata: &fs::Metadata) -> bool {
+pub(crate) fn ignored_name(name: &std::ffi::OsStr) -> bool {
+    if cfg!(windows) {
+        name.eq_ignore_ascii_case(".git") || name.eq_ignore_ascii_case(".rusty-note-trash")
+    } else {
+        name == ".git" || name == ".rusty-note-trash"
+    }
+}
+
+/// Metadata must describe the entry itself, not a symlink target.
+pub(crate) fn admitted(path: &Path, metadata: &fs::Metadata) -> bool {
+    !linked(metadata)
+        && (metadata.is_dir()
+            || (metadata.is_file()
+                && metadata.len() <= crate::edit::MAX_NOTE_BYTES
+                && path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))))
+}
+
+pub(crate) fn linked(metadata: &fs::Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
-        metadata.file_attributes() & 0x400 != 0
+        metadata.is_symlink() || metadata.file_attributes() & 0x400 != 0
     }
     #[cfg(not(windows))]
     {
-        let _ = metadata;
-        false
+        metadata.is_symlink()
     }
 }
 

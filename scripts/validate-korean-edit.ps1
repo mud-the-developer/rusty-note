@@ -181,16 +181,22 @@ $firstOffset = SourceOffset $firstMd; $secondOffset = SourceOffset $secondMd
 $lastOffset = SourceOffset $lastMd
 $mark = $firstText.IndexOf($jamo,[StringComparison]::Ordinal); if ($mark -lt 0) {throw 'Missing decomposed first-body selection'}
 $preeditText = $firstText.Replace($jamo,$interim)
-$limitation = 'Owned synthetic WM_IME_START/END plus native EM_REPLACESEL/selection. Alt+arrows exercise the message loop; Ctrl shortcuts are tested at WM_COMMAND. Not physical keystrokes, an installed Korean IME/TSF session, candidate UI, or proof the IME consumes Escape. No input-layout changes, clipboard use, or foreground injection.'
+$limitation = 'Owned synthetic WM_IME_START/END plus native EM_REPLACESEL/selection. Ctrl+B/I exercise the native style-command handler, Alt+arrows the message loop, other Ctrl shortcuts WM_COMMAND. Not physical keystrokes, an installed Korean IME/TSF session, candidate UI, or proof the IME consumes Escape. No input-layout changes, clipboard use, or foreground injection.'
 New-Item -ItemType Directory -Force $out | Out-Null
 Write-Output "Korean edit smoke artifacts: $out"
 Write-Output $limitation
 [IO.File]::WriteAllText((Join-Path $out 'scope.txt'),$limitation,$utf8)
-foreach ($mode in @('inline','source','empty')) {
+foreach ($mode in @('inline','source','empty','bold-caret','italic-caret')) {
     $case = Join-Path $out $mode; $notes = Join-Path $case 'notes'; New-Item -ItemType Directory -Force $notes | Out-Null
     $original = Join-Path $notes 'Korean.md'; $other = Join-Path $case 'unused-drop.md'
     $state = Join-Path $case 'state.json'; $script:metrics = Join-Path $case 'live.json'
-    $startingSource = if ($mode -eq 'empty') {''} else {$before}
+    $caretCase = $mode -in @('bold-caret','italic-caret')
+    $startingSource = if ($mode -eq 'empty') {''} elseif ($caretCase) {
+        $marker = if ($mode -eq 'bold-caret') {'**'} else {'*'}
+        $ga = [string][char]0xac00; $na = [string][char]0xb098; $da = [string][char]0xb2e4
+        $bom = [string][char]0xfeff
+        $bom+$marker+$ga+$na+$marker+"`r`n"
+    } else {$before}
     [IO.File]::WriteAllText($original,$startingSource,$utf8); [IO.File]::WriteAllText($other,'# Isolated drop target',$utf8)
     [IO.File]::WriteAllText($state,'{"x":100,"y":100,"width":600,"height":680,"pinned":false,"light":false,"sidebar_open":false}',$utf8)
     $theme = 'dark'; $script:viewerModeArgs = @('--notes-dir',('"'+$notes+'"'))
@@ -201,6 +207,23 @@ foreach ($mode in @('inline','source','empty')) {
         [KoreanEditProbe]::CheckOwner($script:hwnd,$script:p.Id,'RustyNote.Native')
         $initial = Metrics 'initial'
         Command 200 # Ctrl+E command routed by the application
+        if ($caretCase) {
+            $m = Metrics 'styled-paragraph'; $child = ActiveAt $m 3 ($ga+$na)
+            SelectUnits $child 1 1
+            $styleCommand = if ($mode -eq 'bold-caret') {2} else {3}
+            Message 0x8020 $styleCommand # Same parent message the RichEdit Ctrl+B/I handler posts.
+            Send $child 0x010d; [KoreanEditProbe]::Replace($child,$da)
+            $m = Checkpoint 'caret-preedit' $startingSource
+            if (!$m.inline.composing -or !$m.inline.pending) {throw 'Caret preedit was not retained'}
+            Send $child 0x010e; QueueBarrier 'caret composition END'
+            $committed = $bom+$marker+$ga+$marker+$da+$marker+$na+$marker+"`r`n"
+            $m = Checkpoint 'caret-committed' $committed
+            if ($m.inline.pending -or (ActiveAt $m 3 ($ga+$da+$na)) -ne $child) {throw 'Caret commit lost its control or left pending input'}
+            ExactFile $original $startingSource
+            Command 201; ExactFile $original $committed; ExactFile ($original+'.bak') $startingSource
+            Command 203; CloseOwned; Write-Output "$mode : native toggle, preedit, insertion format and exact Save/backup passed."
+            continue
+        }
         if ($mode -eq 'empty') {
             # The synthetic preedit is not an actual IMM undo group. Require an immediate Undo/Redo
             # of the committed text whether Msftedit supplies a unit or the document supplies it.

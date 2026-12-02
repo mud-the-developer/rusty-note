@@ -216,7 +216,10 @@ impl App {
             self.expand_tree_item(item, !entry.expanded, None);
             return;
         }
-        let path = entry.path.clone();
+        self.open_workspace_note(entry.path.clone());
+    }
+
+    pub(super) fn open_workspace_note(&mut self, path: PathBuf) {
         if !self.options.editor_mode {
             self.open_markdown(path, true);
             return;
@@ -250,6 +253,17 @@ impl App {
         }
         self.invalidate_tree_shell();
     }
+    pub(super) fn file_action_matches_selection(
+        &self,
+        source: LPARAM,
+        path: &std::path::Path,
+    ) -> bool {
+        self.tree_view.as_ref().is_none_or(|tree| {
+            (tree.hwnd.0 as isize != source.0 && unsafe { GetFocus() } != tree.hwnd)
+                || tree.selects_path(path)
+        })
+    }
+
     fn expand_tree_item(
         &mut self,
         item: HTREEITEM,

@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mud-the-developer/rusty-note/releases/tag/v1.1.0"><img src="https://img.shields.io/badge/Windows_portable-v1.1.0-C77B4A?style=flat-square" alt="Windows portable v1.1.0"></a>
+  <a href="https://github.com/mud-the-developer/rusty-note/releases/tag/v1.2.0"><img src="https://img.shields.io/badge/Windows_portable-v1.2.0-C77B4A?style=flat-square" alt="Windows portable v1.2.0"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-57504A?style=flat-square" alt="Windows 10 and 11 x64">
   <img src="https://img.shields.io/badge/built_with-Rust-C77B4A?style=flat-square" alt="Built with Rust">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-57504A?style=flat-square" alt="MIT license"></a>
@@ -47,7 +47,7 @@ code; neither uses a browser, WebView, Electron or JavaScript.
 
 **macOS (Apple Silicon):** [Rusty Note 1.1.0 DMG and checksum](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.1.0). This build is not notarized; see [first launch](#macos).
 
-**Windows (x64):** [Rusty Note 1.1.0 portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/download/v1.1.0/rusty-note-v1.1.0-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/mud-the-developer/rusty-note/releases/download/v1.1.0/SHA256SUMS.txt).
+**Windows (x64):** [Rusty Note 1.2.0 portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.0/rusty-note-v1.2.0-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.0/SHA256SUMS.txt).
 
 Compare the zip's SHA256 with `SHA256SUMS.txt`, extract it, and run `rusty-note.exe`.
 Windows 10/11 **x64**. No installer, autostart change or automatic updater.
@@ -82,12 +82,9 @@ To build the installer yourself, use Rust 1.95+ and Xcode Command Line Tools:
 ```sh
 cargo build --locked --release
 ./scripts/package-macos.sh
-cd out
-shasum -a 256 -c rusty-note-1.1.0-macos-arm64.dmg.sha256
-open rusty-note-1.1.0-macos-arm64.dmg
 ```
 
-The build names the DMG and portable zip for the executable’s architecture.
+The script prints the paths to the local DMG, checksum and portable zip for the executable’s architecture.
 The macOS CI workflow collects them and the DMG checksum as artifacts. Windows
 and macOS use separate release tags. For development without an install, run
 `cargo run --locked -- path/to/note.md`.
@@ -137,6 +134,8 @@ open note. With no note open, they go in the Explorer root (initially
   hide it for more writing room in a narrow sticky note. Root and visibility are remembered.
 - Wheel over the tree to scroll it independently. With tree focus, arrow keys
   navigate without opening a file; **Enter / Space** opens the selection.
+  In the source editor, **F2** only renames the open note; open a different
+  selection first. The rename dialog shows the full target path.
   **Tab / Esc** returns focus to the document.
 - Native filesystem notifications refresh the tree; **F5** retries a scan and
   reloads clean document content. Dirty work is never silently replaced.
@@ -145,6 +144,14 @@ Navigation only: no tree-based file moves, deletion or renaming. Collapsed folde
 are not scanned; symlinks/junctions, `.git` and the local note trash are skipped.
 Expanded scans are bounded to 4,096 filesystem entries and 24 folder levels;
 choose a smaller root if a limit is reached.
+
+**Quick open / Ctrl+P** finds a note without expanding its folders. Start with
+recently opened notes, or type part of a filename or path. Korean initials work:
+`ㅎㅇㄹ` matches `회의록.md`. Folder names distinguish notes with the same name.
+Use ↑/↓ and Enter to open, or Esc to return without switching. Quick open scans
+the Explorer root on demand; it does not index note contents or run in the background.
+It keeps the last 20 notes and shows up to 100 matches. If the scan hits the
+Explorer limits or cannot read a folder, the switcher marks its results as partial.
 
 ### Edit where you read
 
@@ -162,12 +169,15 @@ structural prefixes and surrounding line endings are kept.
   saving or moving blocks. Cancelling leaves unchanged Markdown spelling intact.
   Replacing a selection inside bold or italic text keeps its emphasis, even when
   the IME temporarily gives the replacement the plain style of a preceding space.
+  At a caret, an explicit bold/italic toggle applies to the new Korean text only.
 - Outside composition, **Esc** finishes the current block. **Ctrl+Z / Ctrl+Y**
   use native active-block undo/redo, then bounded block/task history.
 - Click a task box to toggle its Markdown state. Task changes share the working
   draft, undo and explicit Save flow; clicking does not autosave the original.
 - Click a local image for an owned native viewer. Wheel zooms, drag/arrows pan,
   Home/Space fits, and Esc closes only that image window.
+- Click a web or email link to open it with Windows. Other schemes do not launch;
+  ordinary paragraph text still starts inline editing.
 - **Ctrl+S / Save** commits the original. Switching notes with dirty work offers
   **Save / Discard / Cancel**. Input that cannot safely become Markdown is retained;
   original Save is blocked rather than writing stale source.
@@ -183,6 +193,7 @@ structural prefixes and surrounding line endings are kept.
 | Action | Shortcut |
 | :--- | :--- |
 | Open / new / save | **Ctrl+O** / **Ctrl+N** / **Ctrl+S** |
+| Quick open note by name, path or Korean initials | **Ctrl+P** |
 | Toggle file tree | **Ctrl+Shift+E** |
 | Choose Explorer folder | **Ctrl+Shift+O** |
 | Bold / italic | **Ctrl+B** / **Ctrl+I** |
@@ -196,7 +207,7 @@ structural prefixes and surrounding line endings are kept.
 | Hide to tray | **Ctrl+H** |
 
 Reading size ranges from **80–160%**; resizing reuses measured font advances.
-Search is literal and ASCII-case-insensitive, bounded to 512 query bytes / 4,096
+In-note Find (**Ctrl+F**) is literal and ASCII-case-insensitive, bounded to 512 query bytes / 4,096
 hits. No regex, image-alt or cross-block search. **Esc** clears search when no
 block/tree action has focus. Click the colored status for complete document errors.
 
@@ -207,6 +218,10 @@ A bounded 500 ms edit-triggered checkpoint keeps completed drafts recoverable af
 restart. Explicit Save keeps `.md.bak`, syncs a temporary replacement and checks
 for detected external changes under a cooperating `.md.rusty-lock`.
 External original changes refresh a clean view but never silently replace a dirty draft.
+If the original moved, a valid recovered draft is still editable. Use **Save
+draft as new Markdown…** from the context menu to export its current text to a
+new `.md` file. This never overwrites a file or disconnects the recovery draft;
+finish or repair pending input first.
 
 <details>
 <summary><strong>Recovery files, conflict checks & limits</strong></summary>
@@ -293,6 +308,8 @@ cargo build --locked --release
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-v1.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-sidebar.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-korean-edit.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-quick-open.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate-recovered-copy.ps1
 ```
 
 Validation uses isolated `target/` note copies, normal/narrow light/dark owned-window

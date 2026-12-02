@@ -1,5 +1,29 @@
 # File tree & README validation
 
+## Windows v1.2.0 checks: Quick Open and file safety
+
+The Quick Open smoke set the native search field to `ㅎㅇㄹ` and opened the
+chosen `회의록.md` from two collapsed folders. It checked keyboard and double-click
+activation, the empty result state, focus restoration, and Save / Discard / Cancel
+with an unsaved paragraph. `scripts/validate-quick-open.ps1` sends the command
+bound to Ctrl+P; it does not inject the physical shortcut.
+
+Owned dialog captures at 340 and 560 DIP in both themes are in
+`target/quick-open-smoke/76cd1c566ecc40cfbe075f3299346a6a/`. The 340-DIP dark
+sample recorded 0 ms CPU over 1.214 s, 50,950,144 working-set bytes and 32,030,720
+private bytes. No parent repaint occurred in the idle sample after closing.
+These are short local observations, not modal child paint counts or budgets.
+
+The sidebar smoke checked F2 against a different selected file, the full rename
+target, and a refused link without opening an external application. The recovery
+smoke moved the original, edited the restored paragraphs, and exported exact
+UTF-8 including BOM and mixed newlines. Cancelling or selecting an existing file
+kept the working draft. Unresolved input and a damaged recovery companion blocked
+export. The Korean edit smoke used synthetic IME messages on real RichEdit
+controls: `**가나**` with bold turned off at the caret saved as `**가**다**나**`;
+the italic case and original backups also matched. No clipboard or physical IME
+was used for these checks.
+
 ## Native Explorer verification
 
 The Release executable exposed an `Explorer` tree and named tree items through

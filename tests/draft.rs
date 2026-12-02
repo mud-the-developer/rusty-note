@@ -62,6 +62,52 @@ fn assert_source(path: &Path, source: &str) {
 }
 
 #[test]
+fn missing_original_draft_copy_is_exact_create_only_and_does_not_rebind() {
+    let before = "\u{feff}# 기록\r\n\r\nold\n마지막\r\n";
+    let (original, mut session) = setup("missing-copy", before);
+    let dir = session.directory().to_owned();
+    replace(&mut session, "old", "수정");
+    session.checkpoint().unwrap();
+    drop(session);
+    fs::remove_file(&original).unwrap();
+    let mut recovered = Session::reopen(&original, &dir).unwrap();
+    let export = |path: &Path| {
+        rusty_note::edit::save_markdown_copy(
+            recovered.original_path(),
+            recovered.directory(),
+            path,
+            recovered.text(),
+        )
+    };
+    assert!(export(&original).is_err());
+    #[cfg(windows)]
+    assert!(export(&original.with_file_name("한국어 NOTE.MD")).is_err());
+    assert!(!original.exists());
+    let dest = original.with_file_name("복구 사본.md");
+    let collision = original.with_file_name("기존.md");
+    fs::write(&collision, b"do not replace").unwrap();
+    assert!(export(&collision).is_err());
+    assert_source(&collision, "do not replace");
+    assert!(export(&dir.join("stray.md")).is_err());
+    assert!(export(&dest.with_extension("txt")).is_err());
+    #[cfg(windows)]
+    assert!(export(&original.with_file_name("한국어 note.md:stream.md")).is_err());
+    assert!(!original.exists());
+    export(&dest).unwrap();
+    assert!(export(&dest).is_err());
+    assert_source(&dest, &before.replace("old", "수정"));
+    assert!(recovered.dirty());
+    assert!(recovered.save_original().is_err());
+    assert!(!original.exists());
+    assert!(!original.with_extension("md.bak").exists());
+    fs::write(&original, before).unwrap();
+    assert!(recovered.save_original().unwrap().replaced);
+    assert!(!recovered.dirty());
+    assert_source(&original.with_extension("md.bak"), before);
+    assert_source(&original, recovered.text());
+}
+
+#[test]
 fn edits_and_checkpoints_never_touch_original_and_drop_keeps_last_checkpoint() {
     let (note, mut session) = setup("isolation", MIXED);
     let directory = session.directory().to_owned();

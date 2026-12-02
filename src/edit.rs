@@ -73,23 +73,111 @@ pub(crate) fn save_source(path: &Path, original: &str, saved: &str) -> io::Resul
     #[cfg(not(unix))]
     let permissions = None;
     // Replace the backup entry rather than truncating a possibly linked file.
-    synced_replace(&backup, &current, None, || Ok(()))?;
-    synced_replace(path, saved, permissions, || {
+    synced_write(&backup, &current, None, |tmp| fs::rename(tmp, &backup))?;
+    synced_write(path, saved, permissions, |tmp| {
         if read_note(path)? != original {
             return Err(io::Error::other(
                 "File changed during Save; replacement blocked",
             ));
         }
-        Ok(())
+        fs::rename(tmp, path)
     })?;
     Ok(true)
 }
 
-fn synced_replace(
+/// Publish an exact, already projected draft to a new Markdown file. The two
+/// identity paths come from the open session, not from the save dialog.
+pub fn save_markdown_copy(
+    original: &Path,
+    session_directory: &Path,
+    destination: &Path,
+    text: &str,
+) -> io::Result<()> {
+    validate_note(text)?;
+    let name = destination
+        .file_name()
+        .filter(|name| !name.as_encoded_bytes().contains(&b':')) // not a Windows alternate data stream
+        .ok_or_else(|| io::Error::other("Choose a regular Markdown filename"))?;
+    if !destination
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md"))
+    {
+        return Err(io::Error::other("Choose a new .md file"));
+    }
+    let parent = fs::canonicalize(
+        destination
+            .parent()
+            .ok_or_else(|| io::Error::other("Missing destination folder"))?,
+    )?;
+    let path = parent.join(name);
+    if same_copy_path(&path, original)? {
+        return Err(io::Error::other(
+            "Choose a path other than the original, even if it is missing",
+        ));
+    }
+    let recovery_root = session_directory
+        .parent()
+        .ok_or_else(|| io::Error::other("Missing recovery folder"))?;
+    // Both directories are canonical. Compare the ancestor at the root's
+    // depth just once, with the same Windows case rules as the original.
+    if let Some(levels) = parent
+        .components()
+        .count()
+        .checked_sub(recovery_root.components().count())
+        && let Some(ancestor) = parent.ancestors().nth(levels)
+        && same_copy_path(ancestor, recovery_root)?
+    {
+        return Err(io::Error::other(
+            "Choose a file outside the recovery folder",
+        ));
+    }
+    synced_write(&path, text, None, |tmp| publish_new(tmp, &path))
+}
+
+#[cfg(windows)]
+fn same_copy_path(a: &Path, b: &Path) -> io::Result<bool> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows::Win32::Globalization::{CSTR_EQUAL, CompareStringOrdinal};
+    if a == b {
+        return Ok(true);
+    }
+    let a: Vec<_> = a.as_os_str().encode_wide().collect();
+    let b: Vec<_> = b.as_os_str().encode_wide().collect();
+    let comparison = unsafe { CompareStringOrdinal(&a, &b, true) };
+    if comparison.0 == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(comparison == CSTR_EQUAL)
+}
+#[cfg(not(windows))]
+fn same_copy_path(a: &Path, b: &Path) -> io::Result<bool> {
+    Ok(a == b)
+}
+
+#[cfg(windows)]
+fn publish_new(tmp: &Path, path: &Path) -> io::Result<()> {
+    use windows::{Win32::Storage::FileSystem::MoveFileW, core::HSTRING};
+    // MoveFileW within the same directory never replaces an existing entry.
+    unsafe {
+        MoveFileW(
+            &HSTRING::from(tmp.as_os_str()),
+            &HSTRING::from(path.as_os_str()),
+        )
+    }
+    .map_err(io::Error::from)
+}
+#[cfg(not(windows))]
+fn publish_new(tmp: &Path, path: &Path) -> io::Result<()> {
+    fs::hard_link(tmp, path)?;
+    let _ = fs::remove_file(tmp);
+    Ok(())
+}
+
+fn synced_write(
     path: &Path,
     text: &str,
     permissions: Option<fs::Permissions>,
-    check: impl FnOnce() -> io::Result<()>,
+    publish: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.tmp", std::process::id()));
@@ -109,8 +197,7 @@ fn synced_replace(
         }
         file.sync_all()?;
         drop(file);
-        check()?;
-        fs::rename(tmp, path)
+        publish(tmp)
     })();
     if result.is_err() {
         let _ = fs::remove_file(tmp);

@@ -38,67 +38,72 @@ pub struct Active {
 #[derive(Clone, Debug)]
 struct BeforeComposition {
     input: Vec<u16>,
+    selection: Range<usize>,
+    caret_style: Option<Style>,
     error: Option<String>,
 }
 
 impl Active {
-    pub(crate) fn begin_composition(&mut self) {
+    pub(crate) fn begin_composition(
+        &mut self,
+        selection: Range<usize>,
+        caret_style: Option<Style>,
+    ) {
         if self.before_composition.is_none() {
             self.before_composition = Some(BeforeComposition {
                 input: std::mem::take(&mut self.input),
+                selection,
+                caret_style,
                 error: self.error.take(),
             });
         }
     }
 }
 
-/// Preedit text can inherit its unstyled left neighbour in RichEdit. A replacement
-/// wholly inside one emphasis run keeps that run's style. For an insertion exactly
-/// at a style boundary, or a mixed selection, the native insertion format wins.
+/// RichEdit can adopt a neighbour's style during preedit. Restore the typing
+/// format captured before insertion, or the emphasis of a uniform replacement.
 fn composition_style(
     projection: &Projection,
-    before: &[u16],
+    before: &BeforeComposition,
     after: &[u16],
     native: &[Styled],
 ) -> Option<(Range<usize>, Style)> {
-    let start = before.iter().zip(after).take_while(|(a, b)| a == b).count();
-    let tail = before[start..]
-        .iter()
-        .rev()
-        .zip(after[start..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    let old_end = before.len() - tail;
-    let new_end = after.len() - tail;
-    if new_end == start {
-        return None;
-    }
-    // A shared high or low surrogate is not an independent text boundary.
-    let start = if start > 0 && (0xdc00..=0xdfff).contains(&after[start]) {
-        start - 1
-    } else {
-        start
-    };
-    let shared_low =
-        usize::from(new_end < after.len() && (0xdc00..=0xdfff).contains(&after[new_end]));
-    let old_end = old_end + shared_low;
-    let inserted = start..new_end + shared_low;
-    let run = projection.runs.iter().find(|r| {
-        if old_end == start {
-            r.utf16.start < start && start < r.utf16.end
-        } else {
-            r.utf16.start <= start && old_end <= r.utf16.end
-        }
-    })?;
-    if run.style == Style::default()
-        || native
-            .iter()
-            .filter(|r| r.utf16.start < inserted.end && inserted.start < r.utf16.end)
-            .all(|r| r.style == run.style)
+    let selected = &before.selection;
+    let suffix = before.input.get(selected.end..)?;
+    let end = after.len().checked_sub(suffix.len())?;
+    // Comparing outside the actual selection, rather than trimming a common
+    // prefix/suffix greedily, pins the result even when syllables repeat.
+    if selected.start >= end
+        || before.input.get(..selected.start)? != &after[..selected.start]
+        || suffix != &after[end..]
+        || (0xdc00..=0xdfff).contains(&after[selected.start])
+        || after
+            .get(end)
+            .is_some_and(|u| (0xdc00..=0xdfff).contains(u))
     {
         return None;
     }
-    Some((inserted, run.style))
+    let inserted = selected.start..end;
+    let style = if selected.is_empty() {
+        before.caret_style?
+    } else {
+        let run = projection
+            .runs
+            .iter()
+            .find(|r| r.utf16.start <= selected.start && selected.end <= r.utf16.end)?;
+        if run.style == Style::default() {
+            return None;
+        }
+        run.style
+    };
+    if native
+        .iter()
+        .filter(|r| r.utf16.start < inserted.end && inserted.start < r.utf16.end)
+        .all(|r| r.style == style)
+    {
+        return None;
+    }
+    Some((inserted, style))
 }
 
 fn with_replacement_style(native: &[Styled], change: Range<usize>, style: Style) -> Vec<Styled> {
@@ -425,7 +430,7 @@ impl Note {
             .as_mut()
             .ok_or_else(|| invalid("No active paragraph"))?;
         if composing {
-            active.begin_composition();
+            active.begin_composition(active.selection.clone(), None);
         }
         active.input = input;
         active.selection = selection;
@@ -462,7 +467,7 @@ impl Note {
                         .as_ref()
                         .filter(|b| b.error.is_none())
                         .and_then(|b| {
-                            composition_style(&active.projection, &b.input, &active.input, styles)
+                            composition_style(&active.projection, b, &active.input, styles)
                         })
                         .map(|(range, style)| with_replacement_style(styles, range, style));
                     let styles = corrected.as_deref().unwrap_or(styles);

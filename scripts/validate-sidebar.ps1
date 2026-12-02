@@ -225,9 +225,38 @@ foreach($mode in @('inline','read-only','editor')){
    $m=Metrics 'arrow-selection'
    AssertSelected (TreeItem $uia $mixedLabel) $mixedLabel
    if($m.selected -ne 'Plan'){throw 'Moving the native selection opened a different note'}
+   if($mode -eq 'editor'){
+    # The tree caret is on the mixed note, but Plan is still the active file.
+    TreeKey 0x71
+    $guarded=Metrics 'rename-blocked'
+    if($guarded.selected -ne 'Plan' -or !$guarded.error -or [InlineStickerProbe]::Find($script:p.Id,'RustyNote.Prompt') -ne [IntPtr]::Zero){throw 'F2 targeted an unselected open file'}
+   }
    TreeKey 0x0d;$m=Metrics 'enter-activation'
    if($m.selected -cne $mixedTitle){throw 'Enter did not activate the selected Unicode note'}
    Capture 'mixed-activated'
+   if($mode -eq 'editor'){
+    $null=[InlineStickerProbe]::PostMessageW($tree,0x100,[IntPtr]0x71,[IntPtr]::Zero)
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    do{$prompt=[InlineStickerProbe]::Find($script:p.Id,'RustyNote.Prompt');if($prompt -ne [IntPtr]::Zero -and [InlineStickerProbe]::IsWindowVisible($prompt)){break};Start-Sleep -Milliseconds 25}while($clock.ElapsedMilliseconds -lt 3000)
+    if($prompt -eq [IntPtr]::Zero){throw 'F2 did not allow the active tree file'}
+    try{
+     $field=[InlineStickerProbe]::GetDlgItem($prompt,11)
+     $value=[System.Windows.Automation.AutomationElement]::FromHandle($field).GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
+     if((NormalPath $value) -ne (NormalPath (Join-Path $notes $mixedLabel))){throw "Rename confirmation showed the wrong target: $value"}
+    }finally{$null=[InlineStickerProbe]::PostMessageW($prompt,0x111,[IntPtr]2,[IntPtr]::Zero)}
+    $null=Metrics 'rename-cancelled'
+   }
+   if($mode -eq 'inline'){
+    # This anchor takes the real link route but cannot launch a browser or another application.
+    $link=@($m.inline.paragraphs|Where-Object {$_.kind -eq 'Paragraph' -and !$_.supported})[0]
+    $lx=[int]($link.x+4);$ly=[int]($link.y+$link.height/2)
+    $hit=[UIntPtr]::Zero
+    if([InlineStickerProbe]::SendMessageTimeoutW($script:hwnd,0x8008,[IntPtr]::Zero,[IntPtr]([long]$lx -bor ([long]$ly -shl 16)),2,3000,[ref]$hit) -eq [IntPtr]::Zero -or $hit.ToUInt64() -ne 1){throw 'Expected a real link glyph in the editable note'}
+    ClickPoint $m $lx $ly
+    $clicked=Metrics 'guarded-link'
+    if($clicked.error -notlike '*http*mailto*' -or $clicked.inline.active -or $clicked.inline.dirty){throw 'Link click entered paragraph editing instead of the guarded shell route'}
+    Message 0x100 0x09
+   }
    TreeKey 0x09;AssertFocus $script:hwnd
    Message 0x100 0x09;AssertFocus $tree
    $position=New-Object InlineStickerProbe+RECT
