@@ -5,6 +5,9 @@ use std::{
     time::SystemTime,
 };
 
+pub(crate) const MAX_RECENT_NOTES: usize = 20;
+const MAX_STATE_BYTES: usize = 64 * 1024;
+
 pub struct Note {
     pub path: PathBuf,
     pub title: String,
@@ -31,7 +34,7 @@ pub fn list_notes(dir: &Path) -> io::Result<Vec<Note>> {
             continue;
         }
         let metadata = entry.metadata()?;
-        if metadata.len() > 2 * 1024 * 1024 {
+        if metadata.len() > crate::edit::MAX_NOTE_BYTES {
             continue;
         } // explicit bounded prototype input
         notes.push(Note {
@@ -57,6 +60,8 @@ pub struct State {
     pub pinned: bool,
     pub light: bool,
     pub selected: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub recent_notes: Vec<PathBuf>,
     pub notes_dir: Option<PathBuf>,
     pub tree_root: Option<PathBuf>,
     pub sidebar_open: bool,
@@ -74,6 +79,7 @@ impl Default for State {
             pinned: true,
             light: false,
             selected: None,
+            recent_notes: Vec::new(),
             notes_dir: None,
             tree_root: None,
             sidebar_open: true,
@@ -84,6 +90,16 @@ impl Default for State {
     }
 }
 impl State {
+    #[cfg(any(windows, test))]
+    pub(crate) fn remember_note(&mut self, path: &Path) {
+        if let Some(i) = self.recent_notes.iter().position(|note| note == path) {
+            self.recent_notes[..=i].rotate_right(1);
+        } else {
+            self.recent_notes.truncate(MAX_RECENT_NOTES - 1);
+            self.recent_notes.insert(0, path.to_owned());
+        }
+    }
+
     pub fn load(path: &Path) -> Self {
         Self::load_checked(path).unwrap_or_default()
     }
@@ -91,9 +107,9 @@ impl State {
         use std::io::Read;
         let mut bytes = Vec::new();
         fs::File::open(path)?
-            .take(64 * 1024 + 1)
+            .take(MAX_STATE_BYTES as u64 + 1)
             .read_to_end(&mut bytes)?;
-        if bytes.len() > 64 * 1024 {
+        if bytes.len() > MAX_STATE_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "State exceeds 64 KiB; recovery data retained",
@@ -101,6 +117,15 @@ impl State {
         }
         let mut state: Self = serde_json::from_slice(&bytes)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        state.recent_notes.truncate(MAX_RECENT_NOTES);
+        let mut i = 1;
+        while i < state.recent_notes.len() {
+            if state.recent_notes[..i].contains(&state.recent_notes[i]) {
+                state.recent_notes.remove(i);
+            } else {
+                i += 1;
+            }
+        }
         state.width = state.width.clamp(340, 1600);
         state.height = state.height.clamp(420, 1600);
         state.x = state.x.clamp(-32000, 32000);
@@ -125,8 +150,18 @@ impl State {
                 ));
             }
         }
-        let bytes = serde_json::to_vec_pretty(self)?;
-        if bytes.len() > 64 * 1024 {
+        let mut bytes = Vec::new();
+        let result = serde_json::to_writer_pretty(&mut bytes, self);
+        if !self.recent_notes.is_empty() && (result.is_err() || bytes.len() > MAX_STATE_BYTES) {
+            // History is optional. It must never prevent persisting a recovery association.
+            let mut checkpoint = self.clone();
+            checkpoint.recent_notes.clear();
+            bytes.clear();
+            serde_json::to_writer_pretty(&mut bytes, &checkpoint)?;
+        } else {
+            result?;
+        }
+        if bytes.len() > MAX_STATE_BYTES {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "State exceeds 64 KiB",
@@ -176,6 +211,55 @@ mod tests {
         assert_eq!(state.zoom, 1.0);
         assert!(state.sidebar_open);
         assert!(state.tree_root.is_none());
+        assert!(state.recent_notes.is_empty());
+    }
+    #[test]
+    fn recent_notes_promote_without_duplicates_and_evict_the_oldest() {
+        let root = test_root("recent");
+        let mut state = State::default();
+        for i in 0..=MAX_RECENT_NOTES {
+            state.remember_note(&root.join(format!("회의록{i}.md")));
+        }
+        let first = root.join("회의록1.md");
+        state.remember_note(&first);
+        state.remember_note(&first);
+        assert_eq!(state.recent_notes.len(), MAX_RECENT_NOTES);
+        assert_eq!(state.recent_notes[0], first);
+        assert_eq!(
+            state.recent_notes[1],
+            root.join(format!("회의록{MAX_RECENT_NOTES}.md"))
+        );
+        assert!(!state.recent_notes.contains(&root.join("회의록0.md")));
+        let file = root.join("state.json");
+        state.save(&file).unwrap();
+        assert_eq!(
+            State::load_checked(&file).unwrap().recent_notes,
+            state.recent_notes
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn oversized_recent_history_never_blocks_a_valid_recovery_checkpoint() {
+        let root = test_root("recent-size");
+        let file = root.join("state.json");
+        let original = root.join("원본.md");
+        let mut state = State {
+            inline_draft: Some(crate::inline_session::Reference {
+                original: original.clone(),
+                directory: root.join("draft"),
+            }),
+            ..State::default()
+        };
+        let large = PathBuf::from("한".repeat(MAX_STATE_BYTES / 3 + 1));
+        state.remember_note(&large);
+        state.save(&file).unwrap();
+        let restored = State::load_checked(&file).unwrap();
+        assert_eq!(restored.inline_draft.unwrap().original, original);
+        assert!(restored.recent_notes.is_empty());
+        state.selected = Some(large);
+        assert!(state.save(&file).is_err());
+        assert!(State::load_checked(&file).unwrap().selected.is_none());
+        fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn reading_position_round_trips_without_changing_old_state_defaults() {

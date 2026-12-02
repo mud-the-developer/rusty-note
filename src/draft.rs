@@ -301,7 +301,7 @@ impl Session {
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
-fn note_identity(path: &Path) -> io::Result<PathBuf> {
+pub(crate) fn note_identity(path: &Path) -> io::Result<PathBuf> {
     match fs::canonicalize(path) {
         Ok(path) => Ok(path),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -312,7 +312,13 @@ fn note_identity(path: &Path) -> io::Result<PathBuf> {
             let name = absolute
                 .file_name()
                 .ok_or_else(|| invalid("Missing note filename"))?;
-            Ok(fs::canonicalize(parent)?.join(name))
+            match fs::canonicalize(parent) {
+                Ok(parent) => Ok(parent.join(name)),
+                // The whole notes folder may have been moved. Reopening still
+                // requires the exact absolute identity in the saved checkpoint.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(absolute),
+                Err(error) => Err(error),
+            }
         }
         Err(error) => Err(error),
     }

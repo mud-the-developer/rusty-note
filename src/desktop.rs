@@ -217,7 +217,7 @@ pub fn fit_window_to_work_area(hwnd: HWND) {
 }
 /// The shell rejects the verbatim drive and UNC prefixes returned by canonicalize().
 /// Keep the filesystem path unchanged; translate only the name handed to the shell.
-fn shell_path(path: &Path) -> Vec<u16> {
+pub(crate) fn shell_path(path: &Path) -> Vec<u16> {
     let prefix = path.components().next().and_then(|part| match part {
         Component::Prefix(prefix) => Some(prefix.kind()),
         _ => None,
@@ -247,12 +247,15 @@ pub fn open_folder(hwnd: HWND, path: &Path) {
         );
     }
 }
-pub fn open_link(hwnd: HWND, url: &str) {
+pub fn open_link(hwnd: HWND, url: &str) -> std::io::Result<()> {
     if !safe_link(url) {
-        return;
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Only http, https and mailto links can be opened",
+        ));
     }
     let wide: Vec<u16> = url.encode_utf16().chain([0]).collect();
-    unsafe {
+    let result = unsafe {
         ShellExecuteW(
             Some(hwnd),
             w!("open"),
@@ -260,8 +263,15 @@ pub fn open_link(hwnd: HWND, url: &str) {
             None,
             None,
             SW_SHOWNORMAL,
-        );
+        )
+    };
+    if result.0 as isize <= 32 {
+        return Err(std::io::Error::other(format!(
+            "Windows could not open this link (ShellExecute error {})",
+            result.0 as isize
+        )));
     }
+    Ok(())
 }
 pub use crate::viewer::safe_link;
 pub fn choose_markdown(hwnd: HWND, directory: &Path) -> Result<Option<PathBuf>> {
@@ -270,6 +280,32 @@ pub fn choose_markdown(hwnd: HWND, directory: &Path) -> Result<Option<PathBuf>> 
 
 pub fn choose_folder(hwnd: HWND, directory: &Path) -> Result<Option<PathBuf>> {
     pick_path(hwnd, directory, true)
+}
+
+const MARKDOWN_FILTER: Common::COMDLG_FILTERSPEC = Common::COMDLG_FILTERSPEC {
+    pszName: w!("Markdown (*.md)"),
+    pszSpec: w!("*.md"),
+};
+
+pub(crate) fn choose_markdown_copy(hwnd: HWND, directory: &Path) -> Result<Option<PathBuf>> {
+    unsafe {
+        let dialog: IFileSaveDialog =
+            CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+        // Only our create-only publication may write. In particular the shell
+        // must not create a test file at the path of a missing original.
+        dialog.SetOptions(
+            (dialog.GetOptions()? & !FOS_OVERWRITEPROMPT)
+                | FOS_NOTESTFILECREATE
+                | FOS_FORCEFILESYSTEM
+                | FOS_PATHMUSTEXIST
+                | FOS_NOCHANGEDIR
+                | FOS_DONTADDTORECENT,
+        )?;
+        dialog.SetFileTypes(&[MARKDOWN_FILTER])?;
+        dialog.SetDefaultExtension(w!("md"))?;
+        dialog.SetTitle(w!("Save draft as new Markdown"))?;
+        show_path_dialog(&dialog, hwnd, directory)
+    }
 }
 
 fn pick_path(hwnd: HWND, directory: &Path, folder: bool) -> Result<Option<PathBuf>> {
@@ -286,12 +322,15 @@ fn pick_path(hwnd: HWND, directory: &Path, folder: bool) -> Result<Option<PathBu
             dialog.SetTitle(w!("Choose notes folder"))?;
         } else {
             dialog.SetOptions(options | FOS_FILEMUSTEXIST)?;
-            dialog.SetFileTypes(&[Common::COMDLG_FILTERSPEC {
-                pszName: w!("Markdown (*.md)"),
-                pszSpec: w!("*.md"),
-            }])?;
+            dialog.SetFileTypes(&[MARKDOWN_FILTER])?;
             dialog.SetTitle(w!("Open Markdown"))?;
         }
+        show_path_dialog(&dialog, hwnd, directory)
+    }
+}
+
+fn show_path_dialog(dialog: &IFileDialog, hwnd: HWND, directory: &Path) -> Result<Option<PathBuf>> {
+    unsafe {
         // A first-run or removed workspace may not resolve. Let the shell choose its
         // normal starting folder in that case; it can still open a different note.
         let wide = shell_path(directory);

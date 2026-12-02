@@ -7,7 +7,7 @@
 //! not replace, or claim metric equivalence with, the production DirectWrite UI.
 use crate::{
     ime::Composition,
-    inline_projection::{MAX_PARAGRAPH_UNITS, Projection},
+    inline_projection::{MAX_PARAGRAPH_UNITS, Projection, Style},
     theme::Palette,
 };
 use std::{cell::Cell, ops::Range};
@@ -42,8 +42,24 @@ impl Drop for Library {
 struct ControlState {
     paints: Cell<u64>,
     composition: Composition,
+    caret_at_start: Cell<Option<Style>>,
     parent: HWND,
     notify: u32,
+}
+fn selection_format(hwnd: HWND) -> CHARFORMATW {
+    let mut format = CHARFORMATW {
+        cbSize: size_of::<CHARFORMATW>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        SendMessageW(
+            hwnd,
+            EM_GETCHARFORMAT,
+            Some(WPARAM(SCF_SELECTION as usize)),
+            Some(LPARAM((&raw mut format) as isize)),
+        );
+    }
+    format
 }
 unsafe extern "system" fn subclass(
     hwnd: HWND,
@@ -57,7 +73,13 @@ unsafe extern "system" fn subclass(
     // nested Win32 notifications from creating aliased mutable Rust references.
     unsafe {
         let state = &*(data as *const ControlState);
-        if let Some(result) = state.composition.dispatch(hwnd, message, w, l) {
+        if let Some(result) = state.composition.dispatch(hwnd, message, w, l, || {
+            let effects = selection_format(hwnd).dwEffects;
+            state.caret_at_start.set(Some(Style {
+                bold: effects.contains(CFE_BOLD),
+                italic: effects.contains(CFE_ITALIC),
+            }));
+        }) {
             // EN_CHANGE is not guaranteed for a cancelled or empty preedit.
             let _ = PostMessageW(Some(state.parent), state.notify, WPARAM(0), LPARAM(0));
             return result;
@@ -155,6 +177,7 @@ impl Paragraph {
                 state: Box::new(ControlState {
                     paints: Cell::new(0),
                     composition: Composition::new(),
+                    caret_at_start: Cell::new(None),
                     parent,
                     notify,
                 }),
@@ -262,8 +285,13 @@ impl Paragraph {
     pub fn composing(&self) -> bool {
         self.state.composition.active(self.hwnd)
     }
-    pub(crate) fn take_composition_start(&self) -> bool {
-        self.state.composition.take_start()
+    pub(crate) fn take_composition_start(&self) -> Option<(Range<usize>, Option<Style>)> {
+        let range = self.state.composition.take_start()?;
+        let style = self.state.caret_at_start.take().map(|mut style| {
+            style.bold &= !self.base_bold.get();
+            style
+        });
+        Some((range, style))
     }
     fn require_committed(&self) -> Result<()> {
         if self.composing() {
@@ -488,6 +516,23 @@ impl Paragraph {
         }
         unsafe {
             SendMessageW(self.hwnd, EM_STOPGROUPTYPING, None, None);
+            if self.selection().is_empty() {
+                // SCF_SELECTION at a caret changes the typing format, not the neighbouring run.
+                let mut format = selection_format(self.hwnd);
+                format.dwMask = if bold { CFM_BOLD } else { CFM_ITALIC };
+                format.dwEffects.0 ^= if bold { CFE_BOLD.0 } else { CFE_ITALIC.0 };
+                if SendMessageW(
+                    self.hwnd,
+                    EM_SETCHARFORMAT,
+                    Some(WPARAM(SCF_SELECTION as usize)),
+                    Some(LPARAM((&raw const format) as isize)),
+                )
+                .0 == 0
+                {
+                    return Err(failure("Could not change the insertion format"));
+                }
+                return Ok(());
+            }
             let font = self.doc().GetSelection()?.GetFont()?;
             if bold {
                 font.SetBold(if font.GetBold()? == tomTrue.0 {

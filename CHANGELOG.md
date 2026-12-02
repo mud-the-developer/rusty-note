@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0 — Windows x64 portable
+
+- Add **Quick open** (`Ctrl+P`) for recent notes, filenames, folder paths and
+  Korean initials, including notes inside collapsed folders.
+- Prevent a tree selection from renaming a different note; show the file path
+  in the rename dialog. Link clicks in editable notes now use the guarded opener.
+- Let a verified recovery draft stay editable when its original is missing.
+  Export to a new Markdown file without overwriting or detaching the draft.
+- Respect insertion-point emphasis when composing Korean inside formatted text.
+
 ## 1.1.0 — Windows x64 portable
 
 - Replace the painted Explorer rows with a Windows tree view. Folder expansion,

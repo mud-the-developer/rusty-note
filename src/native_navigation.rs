@@ -86,7 +86,7 @@ impl App {
         }
     }
     pub(super) fn edit_block(&mut self, movement: BlockMove) {
-        if !self.options.inline_edit || self.notes.is_empty() || self.input_composing() {
+        if !self.can_edit_inline_document() || self.input_composing() {
             return;
         }
         if !self.sync_inline() {

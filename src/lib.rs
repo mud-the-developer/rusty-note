@@ -21,6 +21,10 @@ pub mod notes;
 pub mod placement;
 #[cfg(windows)]
 pub mod prompt;
+#[cfg(any(windows, test))]
+mod quick_open;
+#[cfg(windows)]
+mod quick_picker;
 pub mod store;
 #[cfg(any(windows, target_os = "macos", test))]
 mod theme;

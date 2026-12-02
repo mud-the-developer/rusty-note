@@ -114,7 +114,15 @@ unsafe extern "system" fn input_proc(
                 }
                 return LRESULT(0);
             }
-            WM_KEYDOWN if matches!(w.0, 0x71 | 0x72 | 0x74) => {
+            WM_KEYDOWN if w.0 == 0x71 => {
+                return SendMessageW(
+                    parent,
+                    WM_COMMAND,
+                    Some(WPARAM(208)),
+                    Some(LPARAM(hwnd.0 as isize)),
+                );
+            }
+            WM_KEYDOWN if matches!(w.0, 0x72 | 0x74) => {
                 return SendMessageW(parent, msg, Some(w), Some(l));
             }
             WM_CHAR if matches!(w.0, 0x09 | 0x1b | 0x0d | 0x20) => return LRESULT(0),
@@ -334,6 +342,9 @@ impl TreeView {
     }
     pub(super) fn selected(&self) -> HTREEITEM {
         item_at(self.hwnd, TVGN_CARET)
+    }
+    pub(super) fn selects_path(&self, path: &Path) -> bool {
+        self.item(path).is_some_and(|item| item == self.selected())
     }
     pub(super) fn first_visible(&self) -> HTREEITEM {
         item_at(self.hwnd, TVGN_FIRSTVISIBLE)

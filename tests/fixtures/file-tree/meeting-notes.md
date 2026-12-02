@@ -2,6 +2,8 @@
 
 Keep the **meeting agenda** open beside the Explorer.
 
+[Local agenda](#agenda)
+
 - [ ] Review the first draft
 - [x] Reserve the room
 

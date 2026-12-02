@@ -56,7 +56,7 @@ unsafe extern "system" fn subclass(
 ) -> LRESULT {
     unsafe {
         let composition = &*(data as *const Composition);
-        if let Some(result) = composition.dispatch(hwnd, message, w, l) {
+        if let Some(result) = composition.dispatch(hwnd, message, w, l, || {}) {
             return result;
         }
         if message == WM_NCDESTROY {

@@ -290,13 +290,17 @@ impl App {
                 .as_ref()
                 .and_then(|path| notes.iter().position(|n| &n.path == path))
                 .unwrap_or(0);
-            let source = initial_source
-                .or_else(|| {
-                    notes
-                        .get(selected)
-                        .and_then(|note| crate::edit::read_note(&note.path).ok())
-                })
-                .unwrap_or_else(|| options.welcome().into());
+            let source = initial_source.or_else(|| {
+                notes
+                    .get(selected)
+                    .and_then(|note| crate::edit::read_note(&note.path).ok())
+            });
+            if source.is_some()
+                && let Some(note) = notes.get(selected)
+            {
+                state.remember_note(&note.path);
+            }
+            let source = source.unwrap_or_else(|| options.welcome().into());
             let mut scene = Scene::with_zoom(
                 &Document::parse(&source),
                 &fonts,
@@ -484,6 +488,19 @@ impl App {
         self.layout_tree();
         self.position_inline();
     }
+    fn document_title(&self) -> &str {
+        if let Some(note) = self.notes.get(self.selected) {
+            &note.title
+        } else if self.inline.note.is_some() {
+            self.options
+                .file
+                .as_deref()
+                .and_then(|path| path.file_stem()?.to_str())
+                .unwrap_or("Recovered draft")
+        } else {
+            "Quiet corner"
+        }
+    }
     fn reading_hint(&self) -> &str {
         match self.hover_region(self.hover) {
             0 => "Toggle file tree · Ctrl+Shift+E",
@@ -541,6 +558,7 @@ impl App {
                 Ok(source) => {
                     self.scene = Scene::new(&Document::parse(&source), &self.fonts);
                     self.selected = index;
+                    self.state.remember_note(&self.notes[index].path);
                     self.images.clear();
                     self.reveal_tree_note();
                     self.scroll = 0.0;
@@ -857,14 +875,9 @@ impl App {
                 palette.muted,
                 1.0,
             )?;
-            let title = self
-                .notes
-                .get(self.selected)
-                .map(|n| n.title.as_str())
-                .unwrap_or("Quiet corner");
             let show_badge = self.options.editor_mode && self.width - self.content_x() >= 330.0;
             self.text(
-                title,
+                self.document_title(),
                 label,
                 rect(
                     self.content_x(),
@@ -1111,12 +1124,16 @@ impl App {
             }
             target.PopAxisAlignedClip();
             let size_hint = if self.options.inline_edit {
-                let state = if self.notes.is_empty() {
-                    "NO NOTE OPEN"
-                } else if self.inline.composing {
+                let state = if self.inline.composing {
                     "IME COMPOSITION · finish to save"
                 } else if self.inline.note.as_ref().is_some_and(|note| note.pending()) {
                     "INPUT RETAINED · repair before Save"
+                } else if self.notes.is_empty() {
+                    if self.inline.note.is_some() {
+                        "RECOVERED DRAFT · Save as new Markdown"
+                    } else {
+                        "NO NOTE OPEN"
+                    }
                 } else if self.inline.note.as_ref().is_some_and(|note| note.dirty()) {
                     "WORKING DRAFT · Ctrl+S saves original"
                 } else {
@@ -1201,6 +1218,9 @@ impl App {
         }
         match crate::viewer::open(&path) {
             Ok((note, text)) => {
+                if explicit_open {
+                    self.state.remember_note(&note.path);
+                }
                 let same_file = self.options.file.as_ref() == Some(&note.path);
                 let previous_scroll = if same_file { self.scroll } else { 0.0 };
                 if same_file && self.viewer_source.as_deref() == Some(text.as_str()) {
@@ -1307,7 +1327,9 @@ impl App {
         if self.options.editor_mode || (self.options.inline_edit && !self.end_inline_paragraph()) {
             return;
         }
-        if let Some(query) = crate::prompt::ask(self.hwnd, "Find in Markdown", &self.search_query) {
+        if let Some(query) =
+            crate::prompt::ask(self.hwnd, "Find in Markdown", &self.search_query, None)
+        {
             let query = query.trim();
             if query.len() > 512 {
                 unsafe {
@@ -1358,6 +1380,92 @@ impl App {
             }
         }
     }
+    fn manage_open_note(&mut self, rename: bool, source: LPARAM) {
+        // A watcher can reorder the list while the source editor still owns its file.
+        // Capture that identity before finish_edit drops the editor.
+        let Some(path) = self
+            .editor
+            .as_ref()
+            .map(|editor| &editor.buffer.path)
+            .or_else(|| self.notes.get(self.selected).map(|note| &note.path))
+        else {
+            return;
+        };
+        if !self.file_action_matches_selection(source, path) {
+            self.error =
+                Some("Open the selected note before renaming or moving it to trash.".into());
+            unsafe {
+                let _ = InvalidateRect(Some(self.hwnd), None, false);
+            }
+            return;
+        }
+        let path = path.clone();
+        if !self.finish_edit() {
+            return;
+        }
+        let result = if rename {
+            let Some(name) = crate::prompt::ask(
+                self.hwnd,
+                "Rename note",
+                &path.file_stem().unwrap_or_default().to_string_lossy(),
+                Some(&path),
+            ) else {
+                return;
+            };
+            crate::notes::rename(&path, &name)
+        } else {
+            if unsafe {
+                MessageBoxW(
+                    Some(self.hwnd),
+                    w!("Move this note to the local note trash? It can be restored manually."),
+                    w!("Rusty Note"),
+                    MB_YESNO | MB_ICONQUESTION,
+                )
+            } != IDYES
+            {
+                return;
+            }
+            crate::notes::trash(&path)
+        };
+        match result {
+            Ok(destination) => {
+                self.refresh_notes();
+                if rename && let Some(i) = self.notes.iter().position(|n| n.path == destination) {
+                    unsafe { self.select(i) };
+                }
+            }
+            Err(error) => {
+                self.error = Some(error.to_string());
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+        }
+    }
+    fn quick_open(&mut self) {
+        // A modal chooser must not delay the active paragraph's recovery checkpoint.
+        if self.inline.control.is_some() && !self.checkpoint_inline() {
+            return;
+        }
+        let catalog = crate::quick_open::Catalog::load(&self.tree.root, &self.state.recent_notes);
+        match crate::quick_picker::choose(self.hwnd, &catalog, self.state.light) {
+            Ok(Some(path))
+                if self
+                    .notes
+                    .get(self.selected)
+                    .is_none_or(|note| note.path != path) =>
+            {
+                self.open_workspace_note(path);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                self.error = Some(format!("Could not open the note switcher: {error}"));
+                unsafe {
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            }
+        }
+    }
     unsafe fn actions_menu(&self, point: POINT) {
         unsafe {
             if let Ok(menu) = CreatePopupMenu() {
@@ -1370,6 +1478,7 @@ impl App {
                     (233, "Next editable block\tAlt+Down"),
                     (204, "Open notes folder"),
                     (205, "Choose folder\tCtrl+O"),
+                    (242, "Quick open note…\tCtrl+P"),
                     (240, "Toggle file tree\tCtrl+Shift+E"),
                     (241, "Choose Explorer folder…\tCtrl+Shift+O"),
                     (206, "Hide to tray\tCtrl+H"),
@@ -1401,6 +1510,7 @@ impl App {
                         && !(self.options.inline_edit && matches!(id, 200..=203 | 232 | 233))
                         && ![
                             204, 205, 206, 207, 211, 212, 213, 214, 215, 216, 217, 218, 240, 241,
+                            242,
                         ]
                         .contains(&id)
                     {
@@ -1417,6 +1527,9 @@ impl App {
                     };
                     let wide: Vec<u16> = label.encode_utf16().chain([0]).collect();
                     let _ = AppendMenuW(menu, MF_STRING, id, PCWSTR(wide.as_ptr()));
+                }
+                if self.options.inline_edit && self.inline.note.is_some() {
+                    let _ = AppendMenuW(menu, MF_STRING, 243, w!("Save draft as new Markdown…"));
                 }
                 if self.options.inline_edit && self.state.inline_draft.is_some() {
                     let _ = AppendMenuW(menu, MF_STRING, 219, w!("Discard active draft…"));
@@ -1619,18 +1732,19 @@ impl App {
                 self.choose_tree_folder();
             } else if self.open_image_at(x, y) {
                 // The owned image window handled this click.
-            } else if self.options.inline_edit
-                && !self.notes.is_empty()
+            } else if let Some(url) = self.link_at(x, y) {
+                if let Err(error) = crate::desktop::open_link(self.hwnd, url) {
+                    self.error = Some(error.to_string());
+                    let _ = InvalidateRect(Some(self.hwnd), None, false);
+                }
+            } else if self.can_edit_inline_document()
                 && y >= 106.0
                 && y <= self.height - 46.0
                 && x >= self.content_x()
                 && x < self.width - 28.0
+                && !self.toggle_inline_task(x, y)
             {
-                if !self.toggle_inline_task(x, y) {
-                    self.start_inline_at(x, y);
-                }
-            } else if let Some(url) = self.link_at(x, y) {
-                crate::desktop::open_link(self.hwnd, url);
+                self.start_inline_at(x, y);
             }
         }
     }
@@ -1695,6 +1809,7 @@ impl App {
                     || local_y >= line.y + line.height
                     || local_x < 0.0
                     || local_x > line.layout_width
+                    || !line.runs.iter().any(|run| run.style.link.is_some())
                 {
                     continue;
                 }
@@ -2230,6 +2345,10 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     app.confirm_discard_inline();
                     return LRESULT(0);
                 }
+                if app.options.inline_edit && command == 243 {
+                    app.save_inline_copy();
+                    return LRESULT(0);
+                }
                 if app.options.inline_edit && matches!(command, 203 | 220) {
                     app.end_inline_paragraph();
                     return LRESULT(0);
@@ -2243,6 +2362,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                     app.toggle_tree();
                 } else if command == 241 {
                     app.choose_tree_folder();
+                } else if command == 242 {
+                    app.quick_open();
                 } else if command == 211 {
                     let zoom = app.state.zoom + 0.1;
                     app.change_zoom(zoom);
@@ -2287,45 +2408,8 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
                         app.error =
                             Some("Tray is unavailable; the note window stays visible".into());
                     }
-                } else if command == 208 && app.finish_edit() {
-                    let path = app.notes.get(app.selected).map(|n| n.path.clone());
-                    if let Some(path) = path
-                        && let Some(name) = crate::prompt::ask(
-                            hwnd,
-                            "Rename note",
-                            path.file_stem()
-                                .unwrap_or_default()
-                                .to_string_lossy()
-                                .as_ref(),
-                        )
-                    {
-                        match crate::notes::rename(&path, &name) {
-                            Ok(destination) => {
-                                app.refresh_notes();
-                                if let Some(i) =
-                                    app.notes.iter().position(|n| n.path == destination)
-                                {
-                                    app.select(i);
-                                }
-                            }
-                            Err(error) => app.error = Some(error.to_string()),
-                        }
-                    }
-                } else if command == 209 && app.finish_edit() {
-                    if MessageBoxW(
-                        Some(hwnd),
-                        w!("Move this note to the local note trash? It can be restored manually."),
-                        w!("Rusty Note"),
-                        MB_YESNO | MB_ICONQUESTION,
-                    ) == IDYES
-                        && let Some(note) = app.notes.get(app.selected)
-                    {
-                        if let Err(error) = crate::notes::trash(&note.path) {
-                            app.error = Some(error.to_string());
-                        } else {
-                            app.refresh_notes();
-                        }
-                    }
+                } else if matches!(command, 208 | 209) {
+                    app.manage_open_note(command == 208, l);
                 } else if command == 210 {
                     let path = app.options.notes_dir.join(".rusty-note-trash");
                     let _ = fs::create_dir_all(&path);
@@ -2469,13 +2553,7 @@ pub fn run(options: Options) -> Result<()> {
         {
             let mut app = (*ptr).borrow_mut();
             app.resources()?;
-            let title = format!(
-                "Rusty Note — {}",
-                app.notes
-                    .get(app.selected)
-                    .map(|note| note.title.as_str())
-                    .unwrap_or("Quiet corner")
-            );
+            let title = format!("Rusty Note — {}", app.document_title());
             let wide: Vec<u16> = title.encode_utf16().chain([0]).collect();
             let _ = SetWindowTextW(hwnd, PCWSTR(wide.as_ptr()));
             app.install_tree()?;
@@ -2581,6 +2659,7 @@ pub fn run(options: Options) -> Result<()> {
                         0x5a if app.options.inline_edit => Some(230),
                         0x59 if app.options.inline_edit => Some(231),
                         0x46 => Some(215),
+                        0x50 => Some(242),
                         0x45 if GetKeyState(0x10) < 0 => Some(240),
                         0x45 => Some(200),
                         0x53 => Some(201),

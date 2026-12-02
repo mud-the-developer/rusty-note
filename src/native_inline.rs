@@ -28,6 +28,16 @@ fn failure(message: impl ToString) -> windows::core::Error {
     windows::core::Error::new(E_FAIL, message.to_string())
 }
 impl App {
+    pub(super) fn can_edit_inline_document(&self) -> bool {
+        self.options.inline_edit
+            && !self.inline.blocked
+            && match &self.inline.note {
+                Some(note) => note.recovery_error.is_none(),
+                None => {
+                    self.state.inline_draft.is_none() && self.notes.get(self.selected).is_some()
+                }
+            }
+    }
     fn inline_composing(&self) -> bool {
         self.inline
             .control
@@ -336,8 +346,9 @@ impl App {
         let Some(path) = self.options.file.as_ref() else {
             return;
         };
-        let identity = fs::canonicalize(path).unwrap_or_else(|_| path.clone());
-        if identity != reference.original {
+        if path != &reference.original
+            && crate::draft::note_identity(path).ok().as_ref() != Some(&reference.original)
+        {
             self.inline.blocked = true;
             self.inline_error(format!("A previous draft is retained. Reopen {} before editing another note, or explicitly discard its association.", reference.original.display()));
             return;
@@ -535,8 +546,7 @@ impl App {
         ))
     }
     pub(super) fn start_inline_at(&mut self, x: f32, y: f32) {
-        if self.options.file.is_none() {
-            self.new_inline_note();
+        if !self.can_edit_inline_document() {
             return;
         }
         let local_y = y - 116.0 + self.scroll;
@@ -733,12 +743,11 @@ impl App {
             else {
                 return Err(failure("Native input has no working-copy binding"));
             };
-            // START, result and END can all precede our queued EN_CHANGE handler.
-            // The last committed snapshot still owns the replacement's emphasis.
-            let missed_start =
-                control.take_composition_start() && !composing && !self.inline.composing;
-            if missed_start {
-                active.begin_composition();
+            // Capture the native selection before preedit, even when START and END coalesce.
+            let start_selection = control.take_composition_start();
+            let missed_start = start_selection.is_some() && !composing && !self.inline.composing;
+            if let Some((selection, style)) = start_selection {
+                active.begin_composition(selection, style);
             }
             let force_style = std::mem::take(&mut self.inline.force_style);
             if !missed_start
@@ -890,6 +899,56 @@ impl App {
                 ));
                 false
             }
+        }
+    }
+    fn inline_copy_ready(&mut self) -> bool {
+        if !self.sync_inline() {
+            return false;
+        }
+        if !self.can_edit_inline_document() || self.inline.note.is_none() {
+            // Preserve any more specific startup/recovery error.
+            return false;
+        }
+        if self.inline_composing() || self.inline.note.as_ref().is_some_and(|note| note.pending()) {
+            self.inline_error(
+                "Finish composition or repair pending input before saving a Markdown copy.",
+            );
+            return false;
+        }
+        true
+    }
+    pub(super) fn save_inline_copy(&mut self) {
+        if !self.inline_copy_ready() {
+            return;
+        }
+        let path = match crate::desktop::choose_markdown_copy(self.hwnd, &self.options.notes_dir) {
+            Ok(Some(path)) => path,
+            Ok(None) => return,
+            Err(error) => {
+                self.inline_error(error);
+                return;
+            }
+        };
+        // Showing the shell dialog pumps messages and moves native focus. Do not
+        // export a projection captured before it, or bypass a new pending error.
+        if !self.inline_copy_ready() {
+            return;
+        }
+        let (Some(reference), Some(note)) = (&self.state.inline_draft, &self.inline.note) else {
+            self.inline_error("No associated draft to copy.");
+            return;
+        };
+        match crate::edit::save_markdown_copy(
+            &reference.original,
+            note.directory(),
+            &path,
+            note.text(),
+        ) {
+            Ok(()) => {
+                self.error = None;
+                self.inline_invalidate();
+            }
+            Err(error) => self.inline_error(format!("Draft copy not saved: {error}")),
         }
     }
     fn clear_inline_association(&mut self) -> bool {

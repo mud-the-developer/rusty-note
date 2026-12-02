@@ -1,4 +1,5 @@
 //! Small native text prompt for note names. No process/shell execution.
+use std::path::Path;
 use windows::{
     Win32::{
         Foundation::*,
@@ -44,7 +45,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         }
     }
 }
-pub fn ask(parent: HWND, title: &str, value: &str) -> Option<String> {
+pub fn ask(parent: HWND, title: &str, value: &str, current_file: Option<&Path>) -> Option<String> {
     unsafe {
         let class = WNDCLASSW {
             lpfnWndProc: Some(proc),
@@ -58,6 +59,7 @@ pub fn ask(parent: HWND, title: &str, value: &str) -> Option<String> {
         let _ = GetWindowRect(parent, &mut bounds);
         let caption: Vec<u16> = title.encode_utf16().chain([0]).collect();
         let text: Vec<u16> = value.encode_utf16().chain([0]).collect();
+        let extra = if current_file.is_some() { 50 } else { 0 };
         let hwnd = CreateWindowExW(
             WS_EX_DLGMODALFRAME,
             w!("RustyNote.Prompt"),
@@ -66,28 +68,79 @@ pub fn ask(parent: HWND, title: &str, value: &str) -> Option<String> {
             bounds.left + 20,
             bounds.top + 90,
             330,
-            145,
+            145 + extra,
             Some(parent),
             None,
             None,
             None,
         )
         .ok()?;
-        let edit = CreateWindowExW(
+        if let Some(path) = current_file {
+            let wide = crate::desktop::shell_path(path);
+            let fields = (|| -> windows::core::Result<()> {
+                CreateWindowExW(
+                    WINDOW_EX_STYLE(0),
+                    w!("STATIC"),
+                    w!("Current file:"),
+                    WS_CHILD | WS_VISIBLE,
+                    15,
+                    6,
+                    290,
+                    17,
+                    Some(hwnd),
+                    None,
+                    None,
+                    None,
+                )?;
+                let field = CreateWindowExW(
+                    WS_EX_CLIENTEDGE,
+                    w!("EDIT"),
+                    PCWSTR(wide.as_ptr()),
+                    WS_CHILD
+                        | WS_VISIBLE
+                        | WS_TABSTOP
+                        | WINDOW_STYLE((ES_READONLY | ES_AUTOHSCROLL) as u32),
+                    15,
+                    25,
+                    290,
+                    25,
+                    Some(hwnd),
+                    Some(HMENU(11usize as *mut _)),
+                    None,
+                    None,
+                )?;
+                // Show the filename and nearest folders; the full path remains selectable.
+                SendMessageW(
+                    field,
+                    0x00b1,
+                    Some(WPARAM(wide.len() - 1)),
+                    Some(LPARAM(-1)),
+                );
+                SendMessageW(field, 0x00b7, None, None);
+                Ok(())
+            })();
+            if fields.is_err() {
+                let _ = DestroyWindow(hwnd);
+                return None;
+            }
+        }
+        let Ok(edit) = CreateWindowExW(
             WS_EX_CLIENTEDGE,
             w!("EDIT"),
             PCWSTR(text.as_ptr()),
             WS_CHILD | WS_VISIBLE | WS_TABSTOP | WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             15,
-            15,
+            15 + extra,
             290,
             28,
             Some(hwnd),
             Some(HMENU(10usize as *mut _)),
             None,
             None,
-        )
-        .ok()?;
+        ) else {
+            let _ = DestroyWindow(hwnd);
+            return None;
+        };
         for (id, label, x) in [(1, w!("OK"), 150), (2, w!("Cancel"), 230)] {
             let _ = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
@@ -95,7 +148,7 @@ pub fn ask(parent: HWND, title: &str, value: &str) -> Option<String> {
                 label,
                 WS_CHILD | WS_VISIBLE | WS_TABSTOP,
                 x,
-                65,
+                65 + extra,
                 75,
                 28,
                 Some(hwnd),

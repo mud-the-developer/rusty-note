@@ -5,6 +5,7 @@ use windows::{
         Foundation::{HWND, LPARAM, LRESULT, WPARAM},
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
         UI::{
+            Controls::EM_GETSEL,
             Input::{Ime::*, KeyboardAndMouse::GetFocus},
             Shell::DefSubclassProc,
             TextServices::{CLSID_TF_ThreadMgr, ITfContextComposition, ITfThreadMgr},
@@ -51,7 +52,7 @@ impl Phase {
 pub(crate) struct Composition {
     phase: Cell<Phase>,
     dispatching: Cell<bool>,
-    began: Cell<bool>,
+    start_selection: Cell<Option<(u32, u32)>>,
     tsf: Option<ITfThreadMgr>,
     blurred: RefCell<Option<ITfContextComposition>>,
 }
@@ -61,7 +62,7 @@ impl Composition {
         Self {
             phase: Cell::new(Phase::Idle),
             dispatching: Cell::new(false),
-            began: Cell::new(false),
+            start_selection: Cell::new(None),
             // The UI thread is an STA. Do not activate TSF or change its focus/profile.
             tsf: unsafe { CoCreateInstance(&CLSID_TF_ThreadMgr, None, CLSCTX_INPROC_SERVER).ok() },
             blurred: RefCell::new(None),
@@ -80,9 +81,30 @@ impl Composition {
         }
     }
 
-    /// Posted edit notifications may run only after an entire native composition.
-    pub(crate) fn take_start(&self) -> bool {
-        self.began.replace(false)
+    /// Observe the selection before the IME replaces it, not at the later
+    /// posted EN_CHANGE (which may arrive after the entire composition).
+    fn capture_start(&self, hwnd: HWND, at_caret: impl FnOnce()) {
+        if self.start_selection.get().is_none() {
+            let (mut start, mut end) = (0u32, 0u32);
+            unsafe {
+                SendMessageW(
+                    hwnd,
+                    EM_GETSEL,
+                    Some(WPARAM((&raw mut start) as usize)),
+                    Some(LPARAM((&raw mut end) as isize)),
+                );
+            }
+            self.start_selection.set(Some((start, end)));
+            if start == end {
+                at_caret();
+            }
+        }
+    }
+
+    pub(crate) fn take_start(&self) -> Option<std::ops::Range<usize>> {
+        self.start_selection
+            .take()
+            .map(|(start, end)| start as usize..end as usize)
     }
 
     pub(crate) fn active(&self, hwnd: HWND) -> bool {
@@ -123,6 +145,7 @@ impl Composition {
         message: u32,
         w: WPARAM,
         l: LPARAM,
+        at_caret: impl FnOnce(),
     ) -> Option<LRESULT> {
         match message {
             WM_SETFOCUS => {
@@ -134,7 +157,7 @@ impl Composition {
                 return None;
             }
             WM_IME_STARTCOMPOSITION => {
-                self.began.set(true);
+                self.capture_start(hwnd, at_caret);
                 self.phase.set(Phase::Started);
             }
             WM_IME_ENDCOMPOSITION => self.phase.set(Phase::Idle),
@@ -143,7 +166,7 @@ impl Composition {
                 let flags = l.0 as u32;
                 let next = prior.update(flags);
                 if prior == Phase::Idle && (next != Phase::Idle || flags & GCS_RESULTSTR.0 != 0) {
-                    self.began.set(true);
+                    self.capture_start(hwnd, at_caret);
                 }
                 self.phase.set(next);
             }

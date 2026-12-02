@@ -292,6 +292,97 @@ fn hangul_cancel_commit_and_native_undo_keep_exact_markdown() {
 }
 
 #[test]
+fn hangul_caret_commit_preserves_the_native_insertion_format_inside_bold() {
+    use rusty_note::inline_projection::{Style, Styled};
+    let source = "\u{feff}**가나**\r\n\r\n보존\r\n";
+    let units = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    let bold = Style {
+        bold: true,
+        italic: false,
+    };
+    for inserted in [
+        Style::default(),
+        Style {
+            bold: false,
+            italic: true,
+        },
+        Style {
+            bold: true,
+            italic: true,
+        },
+    ] {
+        let (original, _, mut note) = setup("hangul-caret-style", source);
+        note.activate(paragraphs(source)[0].clone()).unwrap();
+        assert!(!note.sync(units("가나"), 1..1, false).unwrap());
+        // The native Ctrl+B/I caret command edits no characters. Only the
+        // eventual result snapshot includes the explicitly chosen format.
+        for interim in ["가ㄷ나", "가다나"] {
+            assert!(!note.sync_styled(units(interim), 2..2, true, &[]).unwrap());
+            assert_eq!(note.text(), source);
+        }
+        let result = [
+            Styled {
+                utf16: 0..1,
+                style: bold,
+            },
+            Styled {
+                utf16: 1..2,
+                style: inserted,
+            },
+            Styled {
+                utf16: 2..3,
+                style: bold,
+            },
+        ];
+        assert!(
+            note.sync_styled(units("가다나"), 2..2, false, &result)
+                .unwrap()
+        );
+        let runs = &note.active.as_ref().unwrap().projection.runs;
+        for expected in result {
+            assert!(
+                runs.iter()
+                    .any(|r| r.utf16 == expected.utf16 && r.style == expected.style)
+            );
+        }
+        if inserted == Style::default() {
+            assert_eq!(note.text(), "\u{feff}**가**다**나**\r\n\r\n보존\r\n");
+        }
+        assert!(!note.pending());
+        assert_eq!(fs::read_to_string(original).unwrap(), source);
+    }
+}
+
+#[test]
+fn hangul_replacement_style_uses_the_selected_range_not_a_greedy_text_diff() {
+    use rusty_note::inline_projection::{Style, Styled};
+    let units = |s: &str| s.encode_utf16().collect::<Vec<_>>();
+    for (source, initial, selected, result, caret, expected) in [
+        // An apparent insertion at the very end is a replacement of the bold middle syllable.
+        ("가**가**가", "가가가", 1..2, "가가가가", 3, "가**가가**가"),
+        // The common prefix masks the plain half of the original mixed selection.
+        ("가**나**", "가나", 0..2, "가다", 2, "가다"),
+    ] {
+        let (_, _, mut note) = setup("hangul-selected-range", source);
+        note.activate(paragraphs(source)[0].clone()).unwrap();
+        assert!(!note.sync(units(initial), selected, false).unwrap());
+        let text = units(result);
+        let plain = [Styled {
+            utf16: 0..text.len(),
+            style: Style::default(),
+        }];
+        assert!(
+            !note
+                .sync_styled(text.clone(), caret..caret, true, &[])
+                .unwrap()
+        );
+        assert_eq!(note.text(), source);
+        assert!(note.sync_styled(text, caret..caret, false, &plain).unwrap());
+        assert_eq!(note.text(), expected);
+    }
+}
+
+#[test]
 fn checkpointed_hangul_preedit_is_not_promoted_on_reopen_or_cancel() {
     let source = "😀 원본\r\n";
     let (original, state, mut note) = setup("hangul-checkpoint", source);
