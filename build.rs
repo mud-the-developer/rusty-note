@@ -56,7 +56,7 @@ fn build_appkit() {
     archive
         .args(["libtool", "-static", "-o"])
         .arg(out.join("libnote_ui.a"));
-    for unit in ["App", "Preview"] {
+    for unit in ["App", "Preview", "Navigation", "NoteText"] {
         let object = out.join(format!("{unit}.o"));
         let status = Command::new("xcrun")
             .args([
@@ -93,6 +93,7 @@ fn build_appkit() {
         "Foundation",
         "ImageIO",
         "CoreGraphics",
+        "CoreServices",
         "UniformTypeIdentifiers",
     ] {
         println!("cargo:rustc-link-lib=framework={framework}");

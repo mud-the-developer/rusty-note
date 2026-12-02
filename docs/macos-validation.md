@@ -11,18 +11,23 @@ cargo build --locked --release
 ./scripts/validate-macos.sh  # requires a logged-in desktop; never opens a user note
 ```
 
-The last command copies `tests/fixtures/macos-sticky.md` and its image into a new
-`target/macos-smoke/run.*` directory. It renders a real read-only window at 460
-and 340 points in both themes, prints a one-second idle sample, and checks that
-all four PNGs exist, the copy is unchanged and no backup or draft was created.
-The captures use the app's own view hierarchy, not a screenshot of the desktop.
+The last command creates a fresh workspace and state under
+`target/macos-smoke/run.*`. Four read-only windows (460/340 points, both
+themes) record one-second idle samples and owned-window PNGs. A test-only
+launcher then drives the real native controls: keyboard selection versus
+active note, filesystem arrival, Quick Open by Korean initials, cancel/focus
+restoration, marked-text cancellation/commit, block navigation past a code
+fence, explicit Save and the BOM/CRLF backup. The driver is not linked into the
+shipping app. Captures use only app-owned windows; no Accessibility or screen
+recording grant is needed. This exercises AppKit's text-input API, not a
+physical Korean keyboard/input-method session.
 
 ## Install the packaged artifact
 
 ```sh
-./scripts/validate-macos-install.sh out/rusty-note-1.1.0-macos-arm64.dmg
+./scripts/validate-macos-install.sh out/rusty-note-1.2.1-macos-arm64.dmg
 # On a logged-in desktop with an existing ~/Applications folder:
-./scripts/validate-macos-install.sh out/rusty-note-1.1.0-macos-arm64.dmg --user-install
+./scripts/validate-macos-install.sh out/rusty-note-1.2.1-macos-arm64.dmg --user-install
 ```
 
 The headless check verifies the adjacent SHA-256 file and the DMG's internal
@@ -44,7 +49,22 @@ This release is distributed without notarization. The local install test did not
 exercise a downloaded app’s Gatekeeper prompt or grant an exception. See the
 [first-launch instructions](../README.md#macos) for the optional per-app approval.
 
-## Local Apple Silicon check
+## Local 1.2.1 Apple Silicon check
+
+The release build passed the native workflow above. The Quick Open sheet showed
+`Projects/회의록.md` for `ㅎㅇㄹ`. Cancel returned focus to the outline; Return
+opened that note. Canceling marked text created no draft. Committing `새` inside
+bold text kept its emphasis, and returning to preview left the original untouched.
+The saved file retained its BOM and the untouched CRLF blocks; the backup matched
+the complete original.
+
+In four one-second samples the text view recorded no idle draws; process CPU
+time was 3.5–4.3 ms, resident memory 104–107 MB and physical footprint 28–31 MB.
+The light and dark captures at both widths were inspected, including image fit
+with the sidebar open. These are samples, not performance guarantees.
+Physical keyboard IME, VoiceOver, Intel and macOS 12 hardware were not tested.
+
+## Prior 1.1.0 Apple Silicon check
 
 On macOS 27.2.1 arm64 with Rust 1.95.0, formatting, the Rust tests and a release
 build passed. The application and extracted zip passed `codesign --verify --strict`;

@@ -14,6 +14,7 @@ fn setup(reader: bool) -> (Model, PathBuf) {
             .as_nanos()
     ));
     fs::create_dir_all(&root).unwrap();
+    let root = fs::canonicalize(root).unwrap();
     let path = root.join("한글 note.md");
     fs::write(
         &path,
@@ -35,10 +36,10 @@ fn setup(reader: bool) -> (Model, PathBuf) {
 
 #[test]
 fn preview_uses_utf16_and_only_permitted_links() {
-    let doc = Document::parse(
-        "😀한**Bold** and [bad](file:///tmp/no) or [web](https://example.invalid)\n",
-    );
-    let v = block_view(&doc.blocks[0], false);
+    let source = "😀한**Bold** and [bad](file:///tmp/no) or [web](https://example.invalid)\n";
+    let doc = Document::parse(source);
+    let v = block_view(source, &doc.blocks[0], false);
+    assert_eq!(v["editable"], false);
     let runs = v["runs"].as_array().unwrap();
     let bold = runs.iter().find(|r| r["bold"] == true).unwrap();
     assert_eq!(
@@ -66,10 +67,14 @@ fn edit_recover_save_and_conflict_keep_exact_source() {
         .unwrap();
     let body = m.command(Command::Begin { block: Some(block) }).unwrap();
     assert_eq!(body["text"], "Review the launch checklist");
-    let edited = "Save **새 계획** 🦀";
-    m.command(Command::Update {
-        text: edited.into(),
-    })
+    let edited = "Save 새 계획 🦀";
+    request(
+        &mut m,
+        json!({"cmd":"update","text":edited,"styles":[
+        {"start":0,"len":5,"bold":false,"italic":false},
+        {"start":5,"len":4,"bold":true,"italic":false},
+        {"start":9,"len":3,"bold":false,"italic":false}]}),
+    )
     .unwrap();
     m.command(Command::Task { block }).unwrap();
     m.command(Command::Undo { redo: false }).unwrap();
@@ -83,7 +88,7 @@ fn edit_recover_save_and_conflict_keep_exact_source() {
     })
     .unwrap();
     assert!(m.dirty());
-    let expected = before.replace("[ ] Review the launch checklist", &format!("[x] {edited}"));
+    let expected = before.replace("[ ] Review the launch checklist", "[x] Save **새 계획** 🦀");
     assert_eq!(m.text(), expected);
     m.command(Command::Save).unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), expected);
@@ -95,6 +100,7 @@ fn edit_recover_save_and_conflict_keep_exact_source() {
     assert!(!source["text"].as_str().unwrap().starts_with('\u{feff}'));
     m.command(Command::Update {
         text: "source edit".into(),
+        styles: None,
     })
     .unwrap();
     fs::write(&path, "changed elsewhere").unwrap();
@@ -113,6 +119,17 @@ fn reader_cannot_mutate_source_or_create_drafts() {
         Command::New,
         Command::Begin { block: None },
         Command::Task { block: 2 },
+        Command::Update {
+            text: "no".into(),
+            styles: None,
+        },
+        Command::Rename {
+            path: path.clone(),
+            name: "no".into(),
+        },
+        Command::ExportCopy {
+            path: path.with_file_name("copy.md"),
+        },
         Command::Save,
     ] {
         assert!(m.command(command).is_err());
@@ -124,6 +141,14 @@ fn reader_cannot_mutate_source_or_create_drafts() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|b| b["task"].is_null())
+            .all(|b| b["task"].is_null() && b["editable"] == false)
     );
 }
+
+fn request(m: &mut Model, cmd: Value) -> io::Result<Value> {
+    m.command(serde_json::from_value(cmd).unwrap())
+}
+
+mod navigation;
+mod projection;
+mod recovery;

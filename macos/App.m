@@ -1,3 +1,5 @@
+#import "Navigation.h"
+#import "NoteText.h"
 #import "Preview.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <mach/mach.h>
@@ -6,62 +8,21 @@
 extern char *rn_command(void *model, const char *request);
 extern void rn_free(char *reply);
 
-@class RNText;
-@interface RNApp
-    : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate, NSMenuItemValidation>
+@interface RNApp : NSObject <NSApplicationDelegate, NSWindowDelegate, NSTextViewDelegate,
+                             NSMenuItemValidation, RNTextActions, RNNavigationDelegate>
 @property void *model;
 @property(strong) NSWindow *window;
 @property(strong) RNText *text;
 @property(strong) NSScrollView *scroll;
 @property(strong) NSTextField *status;
-@property(strong) NSButton *editButton, *saveButton, *pinButton;
+@property(strong) NSButton *editButton, *saveButton, *pinButton, *sidebarButton;
+@property(strong) NSStatusItem *menuBarItem;
+@property(strong) RNNavigation *navigation;
+@property(strong) NSLayoutConstraint *sideWidth, *documentLeading;
 @property(copy) NSDictionary *config, *view, *colors;
-@property(copy) NSString *pendingFile, *newline;
+@property(copy) NSString *pendingFile;
+@property(copy) NSNumber *activeBlock;
 @property BOOL editing, pendingInput, scheduled, closed;
-@property NSUInteger start, tail;
-- (void)beginBlock:(NSNumber *)index at:(NSRange)range;
-- (void)finish:(id)sender;
-@end
-
-@interface RNText : NSTextView
-@property(readonly) RNApp *owner;
-@property NSUInteger paints;
-@end
-@implementation RNText
-- (void)drawRect:(NSRect)rect {
-    self.paints++;
-    [super drawRect:rect];
-}
-- (RNApp *)owner {
-    return (RNApp *)self.window.delegate;
-}
-- (void)mouseDown:(NSEvent *)event {
-    if (!self.editable && event.clickCount == 2 && ![self.owner.config[@"reader"] boolValue]) {
-        NSUInteger i = [self characterIndexForInsertionAtPoint:[self convertPoint:event.locationInWindow
-                                                                         fromView:nil]];
-        if (i < self.string.length) {
-            NSRange range;
-            NSNumber *block = [self.textStorage attribute:RNBlockIndexAttribute
-                                                  atIndex:i
-                                    longestEffectiveRange:&range
-                                                  inRange:NSMakeRange(0, self.string.length)];
-            if (block) {
-                [self.owner beginBlock:block at:range];
-                return;
-            }
-        }
-    }
-    [super mouseDown:event];
-}
-- (void)paste:(id)sender {
-    [self pasteAsPlainText:sender];
-}
-- (void)cancelOperation:(id)sender {
-    if (self.editable && !self.hasMarkedText)
-        [self.owner finish:sender];
-    else
-        [super cancelOperation:sender];
-}
 @end
 
 static NSColor *RGB(NSNumber *number) {
@@ -88,7 +49,8 @@ void rn_fatal(const char *message) {
 - (NSDictionary *)request:(NSDictionary *)request {
     NSData *data = [NSJSONSerialization dataWithJSONObject:request options:0 error:NULL];
     NSString *string = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (!string) return @{@"error" : @"Native input could not be encoded. The original was not saved."};
+    if (!string)
+        return @{@"error" : @"Native input could not be encoded. The original was not saved."};
     char *raw = rn_command(self.model, string.UTF8String);
     NSDictionary *reply = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:raw
                                                                                  length:strlen(raw)]
@@ -119,7 +81,18 @@ void rn_fatal(const char *message) {
     NSMenu *file = [self menu:@"File" in:bar];
     [file addItemWithTitle:@"New Note" action:@selector(newNote:) keyEquivalent:@"n"].target = self;
     [file addItemWithTitle:@"Open…" action:@selector(choose:) keyEquivalent:@"o"].target = self;
+    [file addItemWithTitle:@"Quick Open…" action:@selector(quickOpen:) keyEquivalent:@"p"].target = self;
+    [file addItemWithTitle:@"Choose Workspace Folder…" action:@selector(chooseWorkspace:) keyEquivalent:@"O"]
+        .target = self;
+    NSString *f2 = [NSString stringWithFormat:@"%C", (unichar)NSF2FunctionKey];
+    NSMenuItem *rename = [file addItemWithTitle:@"Rename Current Note…"
+                                         action:@selector(renameNote:)
+                                  keyEquivalent:f2];
+    rename.keyEquivalentModifierMask = 0;
+    rename.target = self;
     [file addItemWithTitle:@"Save" action:@selector(save:) keyEquivalent:@"s"].target = self;
+    [file addItemWithTitle:@"Export Recovery Copy…" action:@selector(exportCopy:) keyEquivalent:@""].target =
+        self;
     [file addItemWithTitle:@"Reload from Disk" action:@selector(reload:) keyEquivalent:@"r"].target = self;
     [file addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     NSMenu *edit = [self menu:@"Edit" in:bar];
@@ -134,13 +107,29 @@ void rn_fatal(const char *message) {
     [edit addItemWithTitle:@"Select All" action:@selector(selectAll:) keyEquivalent:@"a"];
     [edit addItemWithTitle:@"Find…" action:@selector(performTextFinderAction:) keyEquivalent:@"f"].tag =
         NSTextFinderActionShowFindInterface;
-    [edit addItemWithTitle:@"Edit Source / Preview" action:@selector(toggleEdit:) keyEquivalent:@"e"].target =
-        self;
+    [edit addItemWithTitle:@"Edit Block" action:@selector(editBlock:) keyEquivalent:@"e"].target = self;
+    [edit addItemWithTitle:@"Return to Preview" action:@selector(finish:) keyEquivalent:@"\r"].target = self;
+    NSMenuItem *source = [edit addItemWithTitle:@"Edit Markdown Source"
+                                         action:@selector(editSource:)
+                                  keyEquivalent:@"e"];
+    source.keyEquivalentModifierMask = NSEventModifierFlagOption | NSEventModifierFlagCommand;
+    source.target = self;
+    for (NSUInteger i = 0; i < 2; ++i) {
+        NSString *key =
+            [NSString stringWithFormat:@"%C", (unichar)(i ? NSDownArrowFunctionKey : NSUpArrowFunctionKey)];
+        NSMenuItem *item = [edit addItemWithTitle:i ? @"Edit Next Block" : @"Edit Previous Block"
+                                           action:@selector(moveBlock:)
+                                    keyEquivalent:key];
+        item.keyEquivalentModifierMask = NSEventModifierFlagOption;
+        item.target = self;
+        item.tag = i;
+    }
     [edit addItemWithTitle:@"Bold" action:@selector(mark:) keyEquivalent:@"b"].target = self;
     NSMenuItem *italic = [edit addItemWithTitle:@"Italic" action:@selector(mark:) keyEquivalent:@"i"];
     italic.target = self;
     italic.tag = 1;
     NSMenu *view = [self menu:@"View" in:bar];
+    [view addItemWithTitle:@"Show Sidebar" action:@selector(toggleSidebar:) keyEquivalent:@"E"].target = self;
     [view addItemWithTitle:@"Keep on Top" action:@selector(pin:) keyEquivalent:@""].target = self;
     [view addItemWithTitle:@"Switch Theme" action:@selector(theme:) keyEquivalent:@""].target = self;
     for (NSArray *v in
@@ -154,12 +143,40 @@ void rn_fatal(const char *message) {
     NSButton *button = [NSButton buttonWithTitle:name target:self action:selector];
     if (icon) {
         button.image = [NSImage imageWithSystemSymbolName:icon accessibilityDescription:name];
-        button.imagePosition = NSImageOnly;
+        if (button.image)
+            button.imagePosition = NSImageOnly;
     }
     button.bezelStyle = NSBezelStyleRounded;
     button.toolTip = name;
     [button setAccessibilityLabel:name];
     return button;
+}
+- (void)setButton:(NSButton *)button title:(NSString *)title symbol:(NSString *)symbol hint:(NSString *)hint {
+    button.title = title;
+    button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title];
+    button.imagePosition = button.image ? NSImageOnly : NSNoImage;
+    button.toolTip = hint;
+    [button setAccessibilityLabel:title];
+}
+- (void)showNoteWindow:(id)sender {
+    [NSRunningApplication.currentApplication activateWithOptions:0];
+    [self.window makeKeyAndOrderFront:nil];
+}
+- (void)makeMenuBarItem {
+    self.menuBarItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
+    NSURL *resource = [NSBundle.mainBundle URLForResource:@"AppIcon" withExtension:@"icns"];
+    NSImage *icon = resource ? [[NSImage alloc] initWithContentsOfURL:resource]
+                             : [[NSImage imageNamed:NSImageNameApplicationIcon] copy];
+    icon.size = NSMakeSize(18, 18);
+    self.menuBarItem.button.image = icon;
+    self.menuBarItem.button.toolTip = @"Rusty Note";
+    [self.menuBarItem.button setAccessibilityLabel:@"Rusty Note"];
+    NSMenu *menu = [NSMenu new];
+    [menu addItemWithTitle:@"Show Note" action:@selector(showNoteWindow:) keyEquivalent:@""].target = self;
+    [menu addItemWithTitle:@"Hide Rusty Note" action:@selector(hide:) keyEquivalent:@""].target = NSApp;
+    [menu addItem:NSMenuItem.separatorItem];
+    [menu addItemWithTitle:@"Quit Rusty Note" action:@selector(terminate:) keyEquivalent:@""].target = NSApp;
+    self.menuBarItem.menu = menu;
 }
 - (void)applicationDidFinishLaunching:(NSNotification *)note {
     self.config = [self checked:@{@"cmd" : @"config"}];
@@ -176,8 +193,12 @@ void rn_fatal(const char *message) {
     self.window.contentMinSize = NSMakeSize(320, 280);
     self.window.tabbingMode = NSWindowTabbingModeDisallowed;
     [self.window center];
-    self.editButton = [self button:@"Edit Source" icon:nil action:@selector(toggleEdit:)];
-    self.saveButton = [self button:@"Save" icon:nil action:@selector(save:)];
+    [self makeMenuBarItem];
+    self.navigation = [[RNNavigation alloc] initWithDelegate:self];
+    self.sidebarButton = [self button:@"Show Sidebar" icon:@"sidebar.left" action:@selector(toggleSidebar:)];
+    [self.sidebarButton setButtonType:NSButtonTypePushOnPushOff];
+    self.editButton = [self button:@"Edit Block" icon:@"pencil" action:@selector(editOrFinish:)];
+    self.saveButton = [self button:@"Save" icon:@"square.and.arrow.down" action:@selector(save:)];
     self.pinButton = [self button:@"Keep on Top" icon:@"pin" action:@selector(pin:)];
     [self.pinButton setButtonType:NSButtonTypePushOnPushOff];
     NSButton *new = [ self button : @"New Note" icon : @"plus" action : @selector(newNote:) ];
@@ -185,14 +206,16 @@ void rn_fatal(const char *message) {
     NSView *spacer = [NSView new];
     [spacer setContentHuggingPriority:1 forOrientation:NSLayoutConstraintOrientationHorizontal];
     NSStackView *tools = [NSStackView stackViewWithViews:@[
-        new, [ self button : @"Open Note" icon : @"folder" action : @selector(choose:) ], self.editButton,
-        self.saveButton, spacer, self.pinButton,
+        self.sidebarButton, new, [ self button : @"Open Note" icon : @"folder" action : @selector(choose:) ],
+        [ self button : @"Quick Open" icon : @"magnifyingglass" action : @selector(quickOpen:) ],
+        self.editButton, self.saveButton, spacer, self.pinButton,
         [ self button : @"Switch Theme" icon : @"circle.lefthalf.filled" action : @selector(theme:) ]
     ]];
-    tools.spacing = 5;
+    tools.spacing = 3;
     self.scroll = [RNText scrollableTextView];
     self.text = (RNText *)self.scroll.documentView;
     self.text.delegate = self;
+    self.text.actions = self;
     self.text.textContainerInset = NSMakeSize(18, 13);
     self.text.usesFindBar = YES;
     self.text.automaticQuoteSubstitutionEnabled = NO;
@@ -206,7 +229,10 @@ void rn_fatal(const char *message) {
     self.status.lineBreakMode = NSLineBreakByTruncatingTail;
     self.status.font = [NSFont systemFontOfSize:11];
     NSView *root = self.window.contentView;
-    for (NSView *v in @[ tools, self.scroll, self.status ]) {
+    NSView *side = self.navigation.view;
+    self.sideWidth = [side.widthAnchor constraintEqualToConstant:124];
+    self.documentLeading = [self.scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor];
+    for (NSView *v in @[ tools, side, self.scroll, self.status ]) {
         v.translatesAutoresizingMaskIntoConstraints = NO;
         [root addSubview:v];
     }
@@ -214,14 +240,17 @@ void rn_fatal(const char *message) {
         [tools.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:10],
         [tools.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-10],
         [tools.topAnchor constraintEqualToAnchor:root.topAnchor constant:7],
-        [self.scroll.topAnchor constraintEqualToAnchor:tools.bottomAnchor constant:8],
-        [self.scroll.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [self.scroll.topAnchor constraintEqualToAnchor:tools.bottomAnchor constant:8], self.documentLeading,
+        self.sideWidth, [side.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [side.topAnchor constraintEqualToAnchor:self.scroll.topAnchor],
+        [side.bottomAnchor constraintEqualToAnchor:self.scroll.bottomAnchor],
         [self.scroll.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
         [self.status.topAnchor constraintEqualToAnchor:self.scroll.bottomAnchor constant:6],
         [self.status.leadingAnchor constraintEqualToAnchor:root.leadingAnchor constant:14],
         [self.status.trailingAnchor constraintEqualToAnchor:root.trailingAnchor constant:-12],
         [self.status.bottomAnchor constraintEqualToAnchor:root.bottomAnchor constant:-7]
     ]];
+    [self layoutSidebar];
     [self applyTheme];
     [self show:[self checked:@{@"cmd" : @"view"}] reset:YES];
     [self.window makeKeyAndOrderFront:nil];
@@ -231,9 +260,63 @@ void rn_fatal(const char *message) {
     if ([initial isKindOfClass:NSString.class] && ![initial isEqual:self.view[@"path"]])
         [self openPath:initial];
     else if ([self.config[@"sourceMode"] boolValue] && [self hasFile])
-        [self toggleEdit:nil];
+        [self editSource:nil];
     if ([self.config[@"capture"] isKindOfClass:NSString.class])
         [self performSelector:@selector(smokeCapture) withObject:nil afterDelay:0.6];
+}
+- (void)focusDocument {
+    [self.window makeFirstResponder:self.text];
+}
+- (void)layoutSidebar {
+    BOOL open = [self.config[@"sidebarOpen"] boolValue];
+    CGFloat width = MIN(220, MAX(124, floor(self.window.contentView.bounds.size.width * 0.31)));
+    self.sideWidth.constant = width;
+    self.documentLeading.constant = open ? width + 1 : 0;
+    self.navigation.view.hidden = !open;
+    self.sidebarButton.state = open ? NSControlStateValueOn : NSControlStateValueOff;
+}
+- (void)windowDidResize:(NSNotification *)note {
+    [self layoutSidebar];
+}
+- (BOOL)canNavigate {
+    if (!self.text.composing)
+        return YES;
+    [self message:@"Finish or cancel text composition first" error:YES];
+    return NO;
+}
+- (void)toggleSidebar:(id)sender {
+    if (![self canNavigate])
+        return;
+    BOOL open = ![self.config[@"sidebarOpen"] boolValue];
+    NSDictionary *config = [self checked:@{@"cmd" : @"sidebar", @"open" : @(open)}];
+    if (!config)
+        return;
+    self.config = config;
+    [self layoutSidebar];
+    if (open)
+        [self.navigation refreshForPath:[self hasFile] ? self.view[@"path"] : nil];
+    else
+        [self focusDocument];
+}
+- (void)chooseWorkspace:(id)sender {
+    if (![self canNavigate])
+        return;
+    NSOpenPanel *panel = [NSOpenPanel openPanel];
+    panel.canChooseFiles = NO;
+    panel.canChooseDirectories = YES;
+    panel.prompt = @"Choose Workspace";
+    if ([panel runModal] != NSModalResponseOK)
+        return;
+    if (![self checked:@{@"cmd" : @"workspace", @"path" : panel.URL.path}])
+        return;
+    if ([self.config[@"sidebarOpen"] boolValue])
+        [self.navigation refreshForPath:[self hasFile] ? self.view[@"path"] : nil];
+    else
+        [self toggleSidebar:nil];
+}
+- (void)quickOpen:(id)sender {
+    if ([self canNavigate])
+        [self.navigation quickOpen:sender];
 }
 // One-shot, read-only validation. Capture only our own window; no screen recording permission.
 - (void)smokeCapture {
@@ -304,15 +387,16 @@ void rn_fatal(const char *message) {
     };
 }
 - (void)show:(NSDictionary *)view reset:(BOOL)reset {
-    if (!view) return;
+    if (!view)
+        return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(checkpoint) object:nil];
     self.scheduled = NO;
+    BOOL changedFile = ![view[@"path"] isEqual:self.view[@"path"]];
     self.editing = NO;
+    self.activeBlock = nil;
     self.pendingInput = NO;
     self.view = view;
-    self.text.editable = NO;
-    self.text.allowsUndo = NO;
-    [self.text.undoManager removeAllActions];
+    [self.text endInput];
     BOOL file = [self hasFile], reader = [self.config[@"reader"] boolValue],
          dirty = [view[@"dirty"] boolValue];
     NSString *path = file ? view[@"path"] : nil;
@@ -320,19 +404,27 @@ void rn_fatal(const char *message) {
     self.window.title = file ? path.lastPathComponent : @"Rusty Note";
     self.window.representedURL = file ? [NSURL fileURLWithPath:path] : nil;
     self.window.documentEdited = dirty;
-    self.editButton.title = @"Edit Source";
-    self.editButton.toolTip = @"Edit the full Markdown source";
-    [self.editButton setAccessibilityLabel:@"Edit Source"];
+    [self setButton:self.editButton
+              title:@"Edit Block"
+             symbol:@"pencil"
+               hint:@"Edit a visible text block (⌘E)"];
+    BOOL missing = [view[@"missingOriginal"] boolValue];
+    [self setButton:self.saveButton
+              title:missing ? @"Export Recovery Copy" : @"Save"
+             symbol:missing ? @"square.and.arrow.up" : @"square.and.arrow.down"
+               hint:missing ? @"Export the draft to a new Markdown file" : @"Save to the original (⌘S)"];
     self.editButton.hidden = reader;
     self.editButton.enabled = file;
     self.saveButton.hidden = reader;
-    self.saveButton.enabled = dirty;
+    self.saveButton.enabled = dirty || missing;
     if (file && [view[@"blocks"] count]) {
         [self.text.textStorage
             setAttributedString:RNPreview(view[@"blocks"], self.window.representedURL, self.colors,
                                           [self.config[@"zoom"] doubleValue])];
     } else {
-        NSString *empty = !file ? @"Open a Markdown note to start." : @"This note is empty.";
+        NSString *empty = file     ? @"This note is empty."
+                          : reader ? @"Open a Markdown note to start."
+                                   : @"Create a note or open an existing Markdown file.";
         [self.text.textStorage
             setAttributedString:[[NSAttributedString alloc]
                                     initWithString:empty
@@ -341,131 +433,252 @@ void rn_fatal(const char *message) {
                                             NSForegroundColorAttributeName : self.colors[@"muted"]
                                         }]];
     }
+    if (reset)
+        self.text.selectedRange = NSMakeRange(0, 0);
+    [self focusDocument];
     [self.text scrollPoint:origin];
-    [self.window makeFirstResponder:self.text];
-    [self message:dirty    ? @"Draft · Save to update the original"
+    [self message:missing  ? @"Original missing · Export a copy with ⌘S; the recovery draft is retained"
+                  : dirty  ? @"Draft · Save to update the original"
                   : reader ? @"Read-only"
-                  : file   ? @"Double-click a text block to edit"
+                  : file   ? @"Double-click a text block or press ⌘E to edit"
                            : @"⌘O  Open     ⌘N  New note"
             error:NO];
-    if (view[@"warning"]) [self message:view[@"warning"] error:YES];
+    if (view[@"warning"])
+        [self message:view[@"warning"] error:YES];
+    if ((reset || changedFile) && [self.config[@"sidebarOpen"] boolValue])
+        [self.navigation refreshForPath:path];
 }
-- (void)beginBlock:(NSNumber *)index at:(NSRange)range {
+- (BOOL)beginBlock:(NSNumber *)index range:(NSRange)range caret:(NSUInteger)caret {
     NSDictionary *input = [self checked:@{@"cmd" : @"begin", @"block" : index ?: NSNull.null}];
-    if (!input) return;
-    NSString *source = input[@"text"];
-    self.newline = input[@"newline"];
-    // A rendered block ends in a synthetic paragraph separator, outside its editable body.
+    if (!input)
+        return NO;
+    NSUInteger prefix =
+        index ? [self.view[@"blocks"][index.unsignedIntegerValue][@"prefix"] unsignedIntegerValue] : 0;
     if (index && range.length && [self.text.string characterAtIndex:NSMaxRange(range) - 1] == '\n')
         range.length--;
-    self.start = range.location;
-    self.tail = self.text.string.length - NSMaxRange(range);
+    prefix = MIN(prefix, range.length);
+    range.location += prefix;
+    range.length -= prefix;
     NSDictionary *attrs = @{
-        NSFontAttributeName : [NSFont monospacedSystemFontOfSize:14 * [self.config[@"zoom"] doubleValue]
-                                                          weight:NSFontWeightRegular],
+        NSFontAttributeName : index
+            ? [NSFont systemFontOfSize:14 * [self.config[@"zoom"] doubleValue]]
+            : [NSFont monospacedSystemFontOfSize:14 * [self.config[@"zoom"] doubleValue]
+                                          weight:NSFontWeightRegular],
         NSForegroundColorAttributeName : self.colors[@"ink"],
         NSBackgroundColorAttributeName : self.colors[@"panel"]
     };
-    [self.text.textStorage replaceCharactersInRange:range
-                               withAttributedString:[[NSAttributedString alloc] initWithString:source
-                                                                                    attributes:attrs]];
+    [self.text beginInput:input replacing:range attributes:attrs caret:caret > prefix ? caret - prefix : 0];
+    self.activeBlock = index;
     self.editing = YES;
-    self.text.editable = YES;
-    self.text.allowsUndo = YES;
-    [self.text.undoManager removeAllActions];
-    self.text.selectedRange = NSMakeRange(self.start, 0);
-    self.text.typingAttributes = attrs;
-    [self.text scrollRangeToVisible:self.text.selectedRange];
-    [self.window makeFirstResponder:self.text];
-    self.editButton.title = @"Preview";
-    self.editButton.toolTip = @"Finish editing and preview the note";
-    [self.editButton setAccessibilityLabel:@"Preview"];
-    [self message:index ? @"Editing block Markdown · Esc for preview"
-                        : @"Editing Markdown source · Esc for preview"
+    [self focusDocument];
+    [self setButton:self.editButton
+              title:@"Preview"
+             symbol:@"checkmark"
+               hint:@"Return to preview without saving the original (⌘Return)"];
+    [self message:index ? @"Editing block · ⌥↑/↓ moves · ⌘Return previews"
+                        : @"Editing Markdown source · ⌘Return previews"
             error:NO];
+    return YES;
 }
-- (void)toggleEdit:(id)sender {
+- (BOOL)editBlockAtCharacter:(NSUInteger)i {
+    if (self.editing || [self.config[@"reader"] boolValue] || i >= self.text.string.length)
+        return NO;
+    NSRange range;
+    NSNumber *index = [self.text.textStorage attribute:RNBlockIndexAttribute
+                                               atIndex:i
+                                 longestEffectiveRange:&range
+                                               inRange:NSMakeRange(0, self.text.string.length)];
+    if (!index || ![self.view[@"blocks"][index.unsignedIntegerValue][@"editable"] boolValue])
+        return NO;
+    return [self beginBlock:index range:range caret:i - range.location];
+}
+- (void)editBlock:(id)sender {
+    if (![self hasFile] || [self.config[@"reader"] boolValue] || ![self canNavigate])
+        return;
+    if (self.editing) {
+        [self focusDocument];
+        return;
+    }
+    if (![self.view[@"blocks"] count]) {
+        [self editSource:sender];
+        return;
+    }
+    NSLayoutManager *layout = self.text.layoutManager;
+    NSPoint origin = self.text.textContainerOrigin;
+    NSRect visible = NSOffsetRect(self.text.visibleRect, -origin.x, -origin.y);
+    NSRange glyphs = [layout glyphRangeForBoundingRect:visible inTextContainer:self.text.textContainer];
+    NSRange chars = [layout characterRangeForGlyphRange:glyphs actualGlyphRange:NULL];
+    NSUInteger selected = self.text.selectedRange.location;
+    if (NSLocationInRange(selected, chars) && [self editBlockAtCharacter:selected])
+        return;
+    for (NSUInteger pos = chars.location; pos < NSMaxRange(chars);) {
+        NSRange range;
+        [self.text.textStorage attribute:RNBlockIndexAttribute
+                                 atIndex:pos
+                   longestEffectiveRange:&range
+                                 inRange:chars];
+        if ([self editBlockAtCharacter:pos])
+            return;
+        pos = NSMaxRange(range);
+    }
+    [self message:@"No editable block in view · Use Edit → Edit Markdown Source" error:NO];
+}
+- (void)editOrFinish:(id)sender {
     if (self.editing)
         [self finish:sender];
     else
-        [self beginBlock:nil at:NSMakeRange(0, self.text.string.length)];
+        [self editBlock:sender];
 }
-- (NSRange)editableRange {
-    return NSMakeRange(self.start, self.text.string.length - self.start - self.tail);
-}
-- (BOOL)textView:(NSTextView *)view
-    shouldChangeTextInRange:(NSRange)range
-          replacementString:(NSString *)replacement {
-    if (!self.editing || range.location == NSNotFound || range.location < self.start ||
-        NSMaxRange(range) > NSMaxRange(self.editableRange))
-        return NO;
-    if (replacement && [self.newline isEqual:@"\r\n"] && [replacement containsString:@"\n"]) {
-        NSString *normal = [[replacement stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
-            stringByReplacingOccurrencesOfString:@"\n"
-                                      withString:@"\r\n"];
-        if (![normal isEqual:replacement]) {
-            [view insertText:normal replacementRange:range];
-            return NO;
+- (void)editSource:(id)sender {
+    if (![self hasFile] || [self.config[@"reader"] boolValue])
+        return;
+    if (self.editing) {
+        if (!self.activeBlock) {
+            [self focusDocument];
+            return;
         }
+        [self finish:sender];
+        if (self.editing)
+            return;
     }
-    return YES;
+    [self beginBlock:nil range:NSMakeRange(0, self.text.string.length) caret:0];
+}
+- (void)moveBlock:(NSMenuItem *)item {
+    if (!self.activeBlock || ![self syncInput])
+        return;
+    NSNumber *index = [self checked:@{@"cmd" : @"neighbor", @"next" : item.tag ? @YES : @NO}][@"block"];
+    if (![index isKindOfClass:NSNumber.class])
+        return;
+    NSDictionary *view = [self checked:@{@"cmd" : @"view"}];
+    if (!view)
+        return;
+    [self show:view reset:NO];
+    __block NSRange target = NSMakeRange(NSNotFound, 0);
+    [self.text.textStorage enumerateAttribute:RNBlockIndexAttribute
+                                      inRange:NSMakeRange(0, self.text.string.length)
+                                      options:0
+                                   usingBlock:^(NSNumber *value, NSRange range, BOOL *stop) {
+                                       if ([value isEqual:index]) {
+                                           target = range;
+                                           *stop = YES;
+                                       }
+                                   }];
+    if (target.location != NSNotFound)
+        [self beginBlock:index range:target caret:0];
 }
 - (void)textDidChange:(NSNotification *)note {
-    if (!self.editing) return;
+    [self inputChanged];
+}
+- (void)inputChanged {
+    if (!self.editing)
+        return;
     self.pendingInput = YES;
     self.window.documentEdited = YES;
     self.saveButton.enabled = YES;
-    if (!self.scheduled) {
+    if (!self.text.composing && !self.scheduled) {
         self.scheduled = YES;
         [self performSelector:@selector(checkpoint) withObject:nil afterDelay:0.5];
     }
 }
 - (BOOL)syncInput {
-    if (self.text.hasMarkedText) {
+    if (self.text.composing) {
         [self message:@"Finish text composition before saving" error:YES];
         return NO;
     }
-    if (!self.pendingInput) return YES;
-    if (self.start + self.tail > self.text.string.length) {
-        [self message:@"Block boundaries changed. Copy your edits before reloading." error:YES];
+    if (!self.pendingInput)
+        return YES;
+    NSDictionary *cmd = [self.text updateCommand];
+    if (!cmd) {
+        [self message:@"Incomplete Unicode or invalid block range. Input retained; original not saved."
+                error:YES];
         return NO;
     }
-    NSDictionary *r = [self
-        request:@{@"cmd" : @"update", @"text" : [self.text.string substringWithRange:self.editableRange]}];
+    NSDictionary *r = [self request:cmd];
     if (r[@"error"]) {
         [self message:r[@"error"] error:YES];
         return NO;
     }
     self.pendingInput = NO;
     self.window.documentEdited = [r[@"dirty"] boolValue];
-    self.saveButton.enabled = self.window.documentEdited;
-    [self message:self.window.documentEdited ? @"Draft · Save to update the original" : @"No unsaved changes"
+    BOOL missing = [self.view[@"missingOriginal"] boolValue];
+    self.saveButton.enabled = self.window.documentEdited || missing;
+    [self message:missing                      ? @"Original missing · ⌘S exports a copy"
+                  : self.window.documentEdited ? @"Draft · Save to update the original"
+                                               : @"No unsaved changes"
             error:NO];
     return YES;
 }
 - (void)checkpoint {
     self.scheduled = NO;
-    [self syncInput];
+    if (!self.text.composing)
+        [self syncInput];
 }
 - (void)finish:(id)sender {
-    if ([self syncInput]) [self show:[self checked:@{@"cmd" : @"view"}] reset:NO];
+    if ([self syncInput])
+        [self show:[self checked:@{@"cmd" : @"view"}] reset:NO];
+}
+- (BOOL)exportRecoveryCopy {
+    if (![self syncInput])
+        return NO;
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    panel.allowedContentTypes = @[ [UTType typeWithFilenameExtension:@"md"] ];
+    panel.nameFieldStringValue = [[self.view[@"path"] lastPathComponent].stringByDeletingPathExtension
+        stringByAppendingString:@" (recovered).md"];
+    panel.title = @"Export Recovery Copy";
+    panel.message = @"Choose a new Markdown file. Your recovery draft will stay open.";
+    if ([panel runModal] != NSModalResponseOK)
+        return NO;
+    if (![self checked:@{@"cmd" : @"export_copy", @"path" : panel.URL.path}])
+        return NO;
+    [self message:@"Copy exported · Recovery draft retained" error:NO];
+    return YES;
+}
+- (void)exportCopy:(id)sender {
+    [self exportRecoveryCopy];
 }
 - (BOOL)commitNote {
     if (![self syncInput]) {
         alert(@"Could not save", self.status.stringValue);
         return NO;
     }
-    NSDictionary *r = [self checked:@{@"cmd" : @"save"}];
-    if (!r) return NO;
+    if ([self.view[@"missingOriginal"] boolValue])
+        return [self exportRecoveryCopy];
+    NSDictionary *r = [self request:@{@"cmd" : @"save"}];
+    if (r[@"error"]) {
+        NSDictionary *current = [self request:@{@"cmd" : @"view"}];
+        if ([current[@"missingOriginal"] boolValue]) {
+            self.view = current;
+            return [self exportRecoveryCopy];
+        }
+        alert(@"Could not save", r[@"error"]);
+        return NO;
+    }
     [self show:[self checked:@{@"cmd" : @"view"}] reset:NO];
-    if ([r[@"warning"] isKindOfClass:NSString.class]) alert(@"Recovery warning", r[@"warning"]);
+    if ([r[@"warning"] isKindOfClass:NSString.class])
+        alert(@"Recovery warning", r[@"warning"]);
     return YES;
 }
 - (void)save:(id)sender {
     [self commitNote];
 }
 - (BOOL)mayLeave {
-    if (!self.window.documentEdited && !self.pendingInput && !self.text.hasMarkedText) return YES;
+    if (![self canNavigate])
+        return NO;
+    if ([self.view[@"missingOriginal"] boolValue]) {
+        NSAlert *a = [NSAlert new];
+        a.messageText = @"Switch away from this recovery draft?";
+        a.informativeText =
+            @"Export a copy to keep working here, or explicitly discard the draft to switch notes.";
+        [a addButtonWithTitle:@"Cancel"];
+        [a addButtonWithTitle:@"Export Copy…"];
+        [a addButtonWithTitle:@"Discard and Switch"];
+        NSModalResponse choice = [a runModal];
+        if (choice == NSAlertSecondButtonReturn)
+            [self exportRecoveryCopy];
+        return choice == NSAlertThirdButtonReturn;
+    }
+    if (!self.window.documentEdited && !self.pendingInput)
+        return YES;
     NSAlert *a = [NSAlert new];
     a.messageText = @"Save changes to this note?";
     a.informativeText = @"The original Markdown file has not been updated.";
@@ -473,41 +686,99 @@ void rn_fatal(const char *message) {
     [a addButtonWithTitle:@"Cancel"].keyEquivalent = @"\e";
     [a addButtonWithTitle:@"Discard"];
     NSModalResponse answer = [a runModal];
-    return answer == NSAlertThirdButtonReturn || (answer == NSAlertFirstButtonReturn && [self commitNote]);
+    return answer == NSAlertThirdButtonReturn || (answer == NSAlertFirstButtonReturn && [self commitNote] &&
+                                                  ![self.view[@"missingOriginal"] boolValue]);
 }
 - (BOOL)openPath:(NSString *)path {
-    if (![self mayLeave]) return NO;
+    if ([self.view[@"path"] isEqual:path]) {
+        [self focusDocument];
+        return YES;
+    }
+    return [self loadPath:path];
+}
+- (BOOL)loadPath:(NSString *)path {
+    if (![self mayLeave])
+        return NO;
     NSDictionary *v = [self checked:@{@"cmd" : @"open", @"path" : path}];
-    if (!v) return NO;
+    if (!v)
+        return NO;
     [self show:v reset:YES];
-    if ([self.config[@"sourceMode"] boolValue]) [self toggleEdit:nil];
+    if ([self.config[@"sourceMode"] boolValue])
+        [self editSource:nil];
     return YES;
 }
 - (void)choose:(id)sender {
+    if (![self canNavigate])
+        return;
     NSOpenPanel *panel = [NSOpenPanel openPanel];
     panel.allowedContentTypes = @[ [UTType typeWithFilenameExtension:@"md"] ];
-    if ([panel runModal] == NSModalResponseOK) [self openPath:panel.URL.path];
+    if ([panel runModal] == NSModalResponseOK)
+        [self openPath:panel.URL.path];
 }
 - (void)newNote:(id)sender {
-    if (![self mayLeave]) return;
+    if (![self mayLeave])
+        return;
     NSDictionary *v = [self checked:@{@"cmd" : @"new"}];
     if (v) {
         [self show:v reset:YES];
-        [self toggleEdit:nil];
-        self.text.selectedRange = NSMakeRange(self.text.string.length, 0);
+        if ([self.config[@"sourceMode"] boolValue])
+            [self editSource:nil];
+        else
+            [self editBlock:nil];
     }
 }
 - (void)reload:(id)sender {
-    if ([self hasFile]) [self openPath:self.view[@"path"]];
+    if ([self hasFile])
+        [self loadPath:self.view[@"path"]];
+    else
+        [self.navigation refreshForPath:nil];
+}
+- (BOOL)canRename {
+    if (![self hasFile] || [self.config[@"reader"] boolValue] || self.window.documentEdited ||
+        self.pendingInput || self.text.composing || [self.view[@"missingOriginal"] boolValue])
+        return NO;
+    NSString *selection = self.navigation.view.hidden ? nil : self.navigation.selectedPath;
+    return !selection || [selection isEqual:self.view[@"path"]];
+}
+- (void)renameNote:(id)sender {
+    if (![self canRename]) {
+        [self message:@"Open the selected note and save changes before renaming" error:YES];
+        return;
+    }
+    NSString *path = self.view[@"path"];
+    NSAlert *prompt = [NSAlert new];
+    prompt.messageText = @"Rename Current Note";
+    prompt.informativeText = path;
+    NSTextField *name = [[NSTextField alloc] initWithFrame:NSMakeRect(0, 0, 300, 24)];
+    name.stringValue = path.lastPathComponent.stringByDeletingPathExtension;
+    [name setAccessibilityLabel:@"New note name"];
+    prompt.accessoryView = name;
+    [prompt addButtonWithTitle:@"Rename"];
+    [prompt addButtonWithTitle:@"Cancel"].keyEquivalent = @"\e";
+    prompt.window.initialFirstResponder = name;
+    if ([prompt runModal] != NSAlertFirstButtonReturn)
+        return;
+    NSDictionary *v = [self checked:@{@"cmd" : @"rename", @"path" : path, @"name" : name.stringValue}];
+    if (v) {
+        [self show:v reset:YES];
+        if ([self.config[@"sourceMode"] boolValue])
+            [self editSource:nil];
+    }
 }
 - (BOOL)closeNote {
-    if (self.closed) return YES;
-    if (![self mayLeave]) return NO;
+    if (self.closed)
+        return YES;
+    if ([self.view[@"missingOriginal"] boolValue]) {
+        if (![self syncInput])
+            return NO;
+    } else if (![self mayLeave])
+        return NO;
     NSSize size = self.window.contentView.bounds.size;
     self.closed =
         [self checked:@{@"cmd" : @"close", @"width" : @((int)size.width), @"height" : @((int)size.height)}] !=
         nil;
-    if (self.closed) [NSObject cancelPreviousPerformRequestsWithTarget:self];
+    if (self.closed)
+        [NSObject cancelPreviousPerformRequestsWithTarget:self];
     return self.closed;
 }
 - (BOOL)windowShouldClose:(NSWindow *)sender {
@@ -529,36 +800,34 @@ void rn_fatal(const char *message) {
         [self show:[self checked:@{@"cmd" : @"undo", @"redo" : (item.tag ? @YES : @NO)}] reset:NO];
 }
 - (void)mark:(NSMenuItem *)item {
-    NSRange r = self.text.selectedRange;
-    if (!self.editing || !r.length || r.location < self.start ||
-        NSMaxRange(r) > NSMaxRange(self.editableRange))
-        return;
-    NSString *delimiter = item.tag ? @"*" : @"**";
-    [self.text insertText:[NSString stringWithFormat:@"%@%@%@", delimiter,
-                                                     [self.text.string substringWithRange:r], delimiter]
-         replacementRange:r];
+    [self.text toggleEmphasis:item.tag != 0];
 }
 - (BOOL)textView:(NSTextView *)view clickedOnLink:(id)link atIndex:(NSUInteger)i {
-    if (self.editing || ![link isKindOfClass:NSURL.class]) return YES;
+    if (![link isKindOfClass:NSURL.class] || i >= view.string.length || self.text.composing)
+        return YES;
     NSURL *url = link;
     if ([url.scheme isEqual:@"rustynote-task"]) {
         NSNumber *block = [view.textStorage attribute:RNBlockIndexAttribute atIndex:i effectiveRange:NULL];
-        if (block && ![self.config[@"reader"] boolValue])
+        if (block && !self.editing && ![self.config[@"reader"] boolValue])
             [self show:[self checked:@{@"cmd" : @"task", @"block" : block}] reset:NO];
-    } else if ([@[ @"https", @"http", @"mailto" ] containsObject:url.scheme.lowercaseString])
-        [[NSWorkspace sharedWorkspace] openURL:url];
+    } else if ([[self request:@{@"cmd" : @"safe_link", @"url" : url.absoluteString}][@"allowed"] boolValue]) {
+        if (![NSWorkspace.sharedWorkspace openURL:url])
+            [self message:@"Could not open link" error:YES];
+    }
     return YES;
 }
 - (void)preferencesLight:(BOOL)light pinned:(BOOL)pinned zoom:(double)zoom {
     // Do not destroy native input/undo merely to change the floating level.
     BOOL redraw = light != [self.config[@"light"] boolValue] || zoom != [self.config[@"zoom"] doubleValue];
-    if (redraw && ![self syncInput]) return;
+    if (redraw && ![self syncInput])
+        return;
     NSDictionary *c = [self
         checked:@{@"cmd" : @"preferences", @"light" : @(light), @"pinned" : @(pinned), @"zoom" : @(zoom)}];
     if (c) {
         self.config = c;
         [self applyTheme];
-        if (redraw) [self show:[self checked:@{@"cmd" : @"view"}] reset:NO];
+        if (redraw)
+            [self show:[self checked:@{@"cmd" : @"view"}] reset:NO];
     }
 }
 - (void)pin:(id)sender {
@@ -579,12 +848,30 @@ void rn_fatal(const char *message) {
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
     SEL a = item.action;
     BOOL writable = ![self.config[@"reader"] boolValue];
-    if (a == @selector(newNote:)) return writable;
-    if (a == @selector(save:)) return writable && self.window.documentEdited;
-    if (a == @selector(toggleEdit:) || a == @selector(history:)) return writable && [self hasFile];
-    if (a == @selector(mark:)) return self.editing && self.text.selectedRange.length > 0;
-    if (a == @selector(reload:)) return [self hasFile];
-    if (a == @selector(pin:)) item.state = self.pinButton.state;
+    if (a == @selector(newNote:))
+        return writable;
+    BOOL missing = [self.view[@"missingOriginal"] boolValue];
+    if (a == @selector(save:))
+        return writable && (self.window.documentEdited || missing);
+    if (a == @selector(exportCopy:))
+        return writable && missing;
+    if (a == @selector(renameNote:))
+        return [self canRename];
+    if (a == @selector(editBlock:) || a == @selector(editSource:) || a == @selector(history:))
+        return writable && [self hasFile];
+    if (a == @selector(finish:))
+        return self.editing && !self.text.composing;
+    if (a == @selector(moveBlock:))
+        return self.activeBlock && !self.text.composing && self.window.firstResponder == self.text;
+    if (a == @selector(mark:))
+        return self.editing && !self.text.composing &&
+               (self.text.styledInput || self.text.selectedRange.length);
+    if (a == @selector(toggleSidebar:))
+        item.state = self.sidebarButton.state;
+    if (a == @selector(reload:))
+        return [self hasFile];
+    if (a == @selector(pin:))
+        item.state = self.pinButton.state;
     return YES;
 }
 @end

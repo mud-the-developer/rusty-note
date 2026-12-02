@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=$(cd "$(dirname "$0")/.." && pwd -P)
 cd "$ROOT"
 
 version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
@@ -9,7 +9,13 @@ version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
 binary=target/release/rusty-note
 [[ -x "$binary" ]] || { echo "Missing $binary; build the release binary first" >&2; exit 1; }
 
-out="$ROOT/out"
+out="${RUSTY_NOTE_PACKAGE_DIR:-$ROOT/out}"
+mkdir -p "$out"
+out=$(cd "$out" && pwd -P)
+case "$out/" in
+  "$ROOT/out/"*|"$ROOT/target/"*) ;;
+  *) echo 'Package output must be under the project out/ or target/ directory' >&2; exit 1 ;;
+esac
 app="$out/Rusty Note.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"

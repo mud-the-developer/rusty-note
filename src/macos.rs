@@ -2,8 +2,10 @@
 use crate::{
     document::{Block, Document, Kind},
     edit,
+    file_tree::FileTree,
     inline_session::Note,
     layout::reading_zoom,
+    quick_open::Catalog,
     store::{self, State},
     theme::Palette,
     viewer,
@@ -18,6 +20,9 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
 };
+
+mod input;
+mod navigation;
 
 #[derive(Default)]
 struct Options {
@@ -78,7 +83,7 @@ impl Options {
     }
 }
 
-fn block_view(b: &Block, reader: bool) -> Value {
+fn block_view(source: &str, b: &Block, reader: bool) -> Value {
     let (kind, level) = match b.kind {
         Kind::Heading(n) => ("heading", n),
         Kind::Paragraph => ("paragraph", 0),
@@ -106,7 +111,20 @@ fn block_view(b: &Block, reader: bool) -> Value {
             .collect::<Vec<_>>()
     });
     json!({"kind":kind, "level":level, "indent":b.indent, "text":b.image.as_ref().map_or(&b.text, |i| &i.alt),
+        "editable":!reader && input::editable(source, b),"prefix":b.edit_prefix.encode_utf16().count(),
         "runs":runs, "task":b.task.as_ref().filter(|_| !reader).map(|t| t.checked), "rows":rows,"image":b.image.as_ref().map(|i| &i.source)})
+}
+
+// A recovered canonical file path must still name a regular file, not a
+// replacement link or directory. Never follow such a replacement for Save.
+fn original_unavailable(path: &Path) -> bool {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => !metadata.is_file(),
+        Err(error) => matches!(
+            error.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+        ),
+    }
 }
 
 struct Model {
@@ -116,7 +134,11 @@ struct Model {
     initial: Option<PathBuf>,
     original: String,
     draft: Option<Note>,
-    editing: Option<Range<usize>>,
+    tree: FileTree,
+    catalog: Option<Catalog>,
+    editing: Option<input::Input>,
+    invalid_input: bool,
+    detached: std::cell::Cell<bool>,
     unpublished: bool,
 }
 impl Model {
@@ -145,9 +167,10 @@ impl Model {
             }
         };
         state.light |= options.light;
-        let initial = options.file.clone().or_else(|| state.selected.take());
+        let mut initial = options.file.clone().or_else(|| state.selected.take());
         state.selected = None;
         let mut draft = None;
+        let mut detached = false;
         if let Some(r) = &state.inline_draft {
             if reader {
                 return Err(io::Error::other(
@@ -161,8 +184,36 @@ impl Model {
                     note.directory().display()
                 )));
             }
+            detached = original_unavailable(&r.original);
+            // Only an explicit launch request may ask AppKit to offer a switch away
+            // from verified recovery. A stale stored selection cannot redirect it.
+            initial = options.file.clone().filter(|path| {
+                crate::draft::note_identity(path).ok().as_ref() != Some(&r.original)
+            });
             state.selected = Some(r.original.clone());
             draft = Some(note);
+        }
+        let root = options
+            .notes_dir
+            .clone()
+            .or_else(|| state.tree_root.clone())
+            .or_else(|| {
+                state
+                    .selected
+                    .as_ref()
+                    .or(initial.as_ref())?
+                    .parent()
+                    .map(Path::to_owned)
+            })
+            .unwrap_or_else(store::default_notes_dir);
+        let mut tree = FileTree::new(root);
+        state.tree_root = Some(tree.root.clone());
+        if let Some(path) = state.selected.take() {
+            let _ = tree.reveal(&path);
+            if !detached {
+                state.remember_note(&path);
+            }
+            state.selected = Some(path);
         }
         Ok(Self {
             state_file,
@@ -171,6 +222,10 @@ impl Model {
             initial,
             original: String::new(),
             draft,
+            tree,
+            catalog: None,
+            invalid_input: false,
+            detached: std::cell::Cell::new(detached),
             editing: None,
             unpublished: false,
         })
@@ -191,6 +246,32 @@ impl Model {
     fn dirty(&self) -> bool {
         self.draft.as_ref().is_some_and(Note::dirty)
     }
+    fn missing_original(&self) -> bool {
+        if !self.detached.get()
+            && self.draft.is_some()
+            && self
+                .state
+                .selected
+                .as_deref()
+                .is_some_and(original_unavailable)
+        {
+            self.detached.set(true);
+        }
+        self.detached.get()
+    }
+    fn projected(&self) -> io::Result<()> {
+        if self.invalid_input
+            || self
+                .draft
+                .as_ref()
+                .is_some_and(|n| n.pending() || n.active.is_some())
+        {
+            return Err(io::Error::other(
+                "Repair the unprojected input before continuing",
+            ));
+        }
+        Ok(())
+    }
     fn persist(&mut self, next: State) -> io::Result<()> {
         next.save(&self.state_file)?;
         self.state = next;
@@ -200,9 +281,26 @@ impl Model {
         // Read the candidate first. A failed open must not drop the active draft.
         let (note, source) = viewer::open(path)?;
         let mut next = self.state.clone();
-        next.selected = Some(note.path);
+        let startup = self.state.selected.is_none() && self.initial.as_deref() == Some(path);
+        let moved = self.state.selected.as_ref() != Some(&note.path);
+        let root = (!startup && moved && !note.path.starts_with(&self.tree.root))
+            .then(|| FileTree::new(note.path.parent().unwrap().to_owned()));
+        if let Some(tree) = &root {
+            next.tree_root = Some(tree.root.clone());
+        }
+        next.remember_note(&note.path);
+        next.selected = Some(note.path.clone());
         next.inline_draft = None;
         self.persist(next)?;
+        if let Some(tree) = root {
+            self.tree = tree;
+        }
+        if moved {
+            self.reveal(&note.path);
+        }
+        self.initial = None;
+        self.detached.set(false);
+        self.invalid_input = false;
         self.original = source;
         self.draft = None;
         self.editing = None;
@@ -247,15 +345,16 @@ impl Model {
         let blocks: Vec<_> = Document::parse(self.text())
             .blocks
             .iter()
-            .map(|b| block_view(b, self.reader()))
+            .map(|b| block_view(self.text(), b, self.reader()))
             .collect();
-        json!({"path":self.state.selected, "dirty":self.dirty(), "blocks":blocks})
+        json!({"path":self.state.selected, "dirty":self.dirty(), "blocks":blocks,
+            "missingOriginal":self.missing_original()})
     }
     fn config(&self) -> Value {
         let s = &self.state;
         let p = Palette::new(s.light);
         json!({"initial":self.initial, "capture":self.options.smoke_output, "reader":self.reader(), "sourceMode": self.options.mode.as_deref()==Some("--editor"),
-            "light":s.light,"pinned":s.pinned,"zoom":s.zoom,"width":s.width,"height":s.height,
+            "sidebarOpen":s.sidebar_open,"light":s.light,"pinned":s.pinned,"zoom":s.zoom,"width":s.width,"height":s.height,
             "palette":{"background":p.background,"panel":p.panel,"card":p.card,"ink":p.ink,"muted":p.muted,
                 "accent":p.accent,"line":p.line,"error":p.error}})
     }
@@ -263,6 +362,39 @@ impl Model {
         match command {
             Command::Config => Ok(self.config()),
             Command::View => Ok(self.view()),
+            Command::Tree => self.refresh_tree(),
+            Command::ToggleFolder { path } => self.toggle_folder(&path),
+            Command::Workspace { path } => self.workspace(&path),
+            Command::Sidebar { open } => {
+                let mut next = self.state.clone();
+                next.sidebar_open = open;
+                self.persist(next)?;
+                Ok(self.config())
+            }
+            Command::QuickStart => {
+                self.catalog = Some(Catalog::load(&self.tree.root, &self.state.recent_notes));
+                self.quick_matches("")
+            }
+            Command::QuickFilter { query } => self.quick_matches(&query),
+            Command::QuickEnd => {
+                self.catalog = None;
+                Ok(json!({}))
+            }
+            Command::Rename { path, name } => self.rename(&path, &name),
+            Command::SafeLink { url } => Ok(json!({"allowed":viewer::safe_link(&url)})),
+            Command::Neighbor { next } => self.neighbor(next),
+            Command::ExportCopy { path } => {
+                self.writable()?;
+                self.projected()?;
+                let original = self
+                    .state
+                    .selected
+                    .clone()
+                    .ok_or_else(|| io::Error::other("No note to export"))?;
+                let draft = self.ensure_draft()?;
+                edit::save_markdown_copy(&original, draft.directory(), &path, draft.text())?;
+                Ok(json!({}))
+            }
             Command::Open { path } => {
                 self.open(&path)?;
                 Ok(self.view())
@@ -270,53 +402,24 @@ impl Model {
             Command::New => {
                 self.writable()?;
                 let dir = self
-                    .options
-                    .notes_dir
-                    .clone()
-                    .or_else(|| self.state.selected.as_ref()?.parent().map(Path::to_owned))
-                    .unwrap_or_else(store::default_notes_dir);
-                self.open(&edit::create_note(&dir)?)?;
+                    .state
+                    .selected
+                    .as_deref()
+                    .filter(|_| !self.missing_original())
+                    .and_then(Path::parent)
+                    .unwrap_or(&self.tree.root);
+                let path = edit::create_note(dir)?;
+                self.open(&path)?;
                 Ok(self.view())
             }
-            Command::Begin { block } => {
-                self.writable()?;
-                if self.state.selected.is_none() {
-                    return Err(io::Error::other("Open or create a note first"));
-                }
-                let range = match block {
-                    Some(i) => Document::parse(self.text())
-                        .blocks
-                        .get(i)
-                        .and_then(|b| b.paragraph_source.clone())
-                        .ok_or_else(|| io::Error::other("Use Edit Source for this block"))?,
-                    None => {
-                        self.text().len() - self.text().trim_start_matches('\u{feff}').len()
-                            ..self.text().len()
-                    }
-                };
-                let body = self
-                    .text()
-                    .get(range.clone())
-                    .ok_or_else(|| io::Error::other("Use Edit Source for this block"))?;
-                let reply = json!({"text": body, "newline": if self.text().contains("\r\n") {"\r\n"} else {"\n"}});
-                self.editing = Some(range);
-                Ok(reply)
-            }
-            Command::Update { text } => {
-                let range = self
-                    .editing
-                    .clone()
-                    .ok_or_else(|| io::Error::other("No active edit"))?;
-                if self.text().get(range.clone()) != Some(text.as_str()) {
-                    self.ensure_draft()?.apply_edit(range.clone(), &text)?;
-                    self.editing = Some(range.start..range.start + text.len());
-                    self.unpublished = true;
-                }
-                self.checkpoint()?;
+            Command::Begin { block } => self.begin(block),
+            Command::Update { text, styles } => {
+                self.update(text, styles)?;
                 Ok(json!({"dirty":self.dirty()}))
             }
             Command::Task { block } => {
                 self.writable()?;
+                self.projected()?;
                 let task = Document::parse(self.text())
                     .blocks
                     .get(block)
@@ -330,6 +433,7 @@ impl Model {
             }
             Command::Undo { redo } => {
                 self.writable()?;
+                self.projected()?;
                 if let Some(draft) = &mut self.draft
                     && draft.undo(redo)?
                 {
@@ -340,6 +444,12 @@ impl Model {
             }
             Command::Save => {
                 self.writable()?;
+                self.projected()?;
+                if self.missing_original() {
+                    return Err(io::Error::other(
+                        "Original is missing. Save a new Markdown copy instead.",
+                    ));
+                }
                 let warning = if let Some(note) = &mut self.draft {
                     note.save_original()?
                         .recovery_error
@@ -364,7 +474,12 @@ impl Model {
             }
             Command::Close { width, height } => {
                 let mut next = self.state.clone();
-                next.inline_draft = None;
+                if self.missing_original() {
+                    self.projected()?;
+                    self.checkpoint()?;
+                } else {
+                    next.inline_draft = None;
+                }
                 next.width = width;
                 next.height = height;
                 self.persist(next)?;
@@ -379,6 +494,34 @@ impl Model {
 enum Command {
     Config,
     View,
+    Tree,
+    ToggleFolder {
+        path: PathBuf,
+    },
+    Workspace {
+        path: PathBuf,
+    },
+    Sidebar {
+        open: bool,
+    },
+    QuickStart,
+    QuickFilter {
+        query: String,
+    },
+    QuickEnd,
+    Rename {
+        path: PathBuf,
+        name: String,
+    },
+    ExportCopy {
+        path: PathBuf,
+    },
+    SafeLink {
+        url: String,
+    },
+    Neighbor {
+        next: bool,
+    },
     Open {
         path: PathBuf,
     },
@@ -388,6 +531,7 @@ enum Command {
     },
     Update {
         text: String,
+        styles: Option<Vec<input::Span>>,
     },
     Task {
         block: usize,

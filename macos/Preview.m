@@ -84,6 +84,28 @@ static NSImage *RNImage(NSString *destination, NSURL *noteURL, NSUInteger *image
     return image;
 }
 
+// The sidebar can change the text column width without changing the note.
+// Let TextKit resize an already decoded attachment when it lays out the line.
+@interface RNImageAttachment : NSTextAttachment
+@end
+@implementation RNImageAttachment
+- (CGRect)boundsIn:(NSTextContainer *)container line:(CGRect)line {
+    NSSize image = self.image.size;
+    CGFloat width = MIN(240, MAX(1, line.size.width - 2 * container.lineFragmentPadding));
+    CGFloat scale = MIN(1, MIN(width / image.width, 180 / image.height));
+    return CGRectMake(0, 0, image.width * scale, image.height * scale);
+}
+- (CGRect)attachmentBoundsForTextContainer:(NSTextContainer *)container proposedLineFragment:(CGRect)line
+                             glyphPosition:(CGPoint)position characterIndex:(NSUInteger)index {
+    return [self boundsIn:container line:line];
+}
+- (CGRect)attachmentBoundsForAttributes:(NSDictionary *)attrs location:(id<NSTextLocation>)location
+                          textContainer:(NSTextContainer *)container proposedLineFragment:(CGRect)line
+                               position:(CGPoint)position {
+    return [self boundsIn:container line:line];
+}
+@end
+
 static void RNAppend(NSMutableAttributedString *output, NSString *text, NSDictionary *attributes) {
     if (text.length)
         [output appendAttributedString:[[NSAttributedString alloc] initWithString:text
@@ -162,9 +184,7 @@ NSAttributedString *RNPreview(NSArray<NSDictionary *> *blocks, NSURL *noteURL,
             NSImage *image = RNImage([block[@"image"] isKindOfClass:NSString.class] ? block[@"image"] : @"",
                                      noteURL, &imageCount);
             if (image) {
-                CGFloat ratio = MIN(1.0, MIN(240.0 / image.size.width, 180.0 / image.size.height));
-                image.size = NSMakeSize(image.size.width * ratio, image.size.height * ratio);
-                NSTextAttachment *attachment = [NSTextAttachment new];
+                NSTextAttachment *attachment = [RNImageAttachment new];
                 attachment.image = image;
                 [result
                     appendAttributedString:[NSAttributedString attributedStringWithAttachment:attachment]];

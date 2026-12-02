@@ -14,6 +14,12 @@ Rust. `macos/Preview.m` builds attributed text without converting to HTML.
 TextKit measures and wraps with actual system fonts. Images use ImageIO with
 path containment, file size, pixel and count limits; no remote resource fetch.
 
+`macos/Navigation.m` binds an `NSOutlineView` and a search sheet to the Rust
+`FileTree` and `quick_open::Catalog`. Disclosure uses a path, not a row number.
+Directory notifications refresh the outline; the search sheet filters one
+bounded snapshot, never a live content index. `macos/NoteText.m` keeps marked
+input inside TextKit and passes committed text and UTF-16 emphasis spans to Rust.
+
 An edit schedules a one-shot checkpoint, not a periodic source save. Completed
 source edits and task changes use `inline_session` and the shared conflict-aware
 commit path. Native composition and rejected text remain in the editor and block

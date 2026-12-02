@@ -90,7 +90,7 @@ impl Default for State {
     }
 }
 impl State {
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "macos", test))]
     pub(crate) fn remember_note(&mut self, path: &Path) {
         if let Some(i) = self.recent_notes.iter().position(|note| note == path) {
             self.recent_notes[..=i].rotate_right(1);
