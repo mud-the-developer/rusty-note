@@ -45,7 +45,7 @@ code; neither uses a browser, WebView, Electron or JavaScript.
 
 ## Download
 
-**macOS (Apple Silicon):** [Rusty Note 1.1.0 DMG and checksum](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.1.0). This build is not notarized; see [first launch](#macos).
+**macOS (Apple Silicon):** [Rusty Note 1.2.1 DMG](https://github.com/mud-the-developer/rusty-note/releases/download/macos-v1.2.1/rusty-note-1.2.1-macos-arm64.dmg) · [SHA-256](https://github.com/mud-the-developer/rusty-note/releases/download/macos-v1.2.1/rusty-note-1.2.1-macos-arm64.dmg.sha256) · [Release notes and portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/tag/macos-v1.2.1). This build is not notarized; see [first launch](#macos).
 
 **Windows (x64):** [Rusty Note 1.2.1 portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.1/rusty-note-v1.2.1-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.1/SHA256SUMS.txt).
 
@@ -61,7 +61,7 @@ The zip includes the executable, this README and its icon, `LICENSE`, and
 
 **Install on Apple Silicon (macOS 12 or later).** Download the `.dmg` and its
 `.dmg.sha256` file from the macOS release above. In their download folder, run
-`shasum -a 256 -c rusty-note-1.1.0-macos-arm64.dmg.sha256`; continue only if it
+`shasum -a 256 -c rusty-note-1.2.1-macos-arm64.dmg.sha256`; continue only if it
 reports `OK`. This checks the file, not the publisher. Open the DMG, drag **Rusty
 Note** to **Applications**, eject the image, then open the installed app once.
 
@@ -89,22 +89,35 @@ The macOS CI workflow collects them and the DMG checksum as artifacts. Windows
 and macOS use separate release tags. For development without an install, run
 `cargo run --locked -- path/to/note.md`.
 
-- **⌘N** creates a note beside the current file, or in `~/Documents/Rusty Note`.
-  Click the pin to keep it on top, or the half-circle to switch light/dark paper.
-- **Double-click** a paragraph, heading or simple list item to edit its Markdown
-  in place. Other blocks stay rendered. **⌘E** opens the full source; **Esc**
-  returns to the preview. **⌘B / ⌘I** wrap selected text in Markdown markers.
-- Click a checkbox to change the draft. **⌘Z / ⇧⌘Z** undo/redo; **⌘S** saves with
-  a `.md.bak` backup. Closing or opening another file prompts on unsaved changes.
-  **⌘R** reloads from disk. A detected external change blocks Save.
-- **⌘F** opens native Find. Use **View** for text size. Local raster images are
-  embedded; tables display as text rows and Mermaid fences as code. Windows’
-  diagram renderer, enlarged image viewer and note library are not part of this port.
-- `--read-only` disables mutations; `--editor` starts in full source. Override the
-  new-note directory with `--notes-dir` or state location with `--state-file`.
-  Editable state and plaintext `inline-drafts/` live under
-  `~/Library/Application Support/Rusty Note/`. Completed edit checkpoints can be
-  recovered after restart; an unfinished input or composition can be lost.
+### macOS 1.2.1 controls
+
+- **⌘P** opens Quick Open. Type part of a filename, folder path or Korean initials
+  (`ㅎㅇㄹ` finds `회의록.md`), including notes inside collapsed folders. Return
+  opens the selection; Escape cancels. It does not search note contents.
+- **⇧⌘O** chooses a workspace without switching notes; **⇧⌘E** shows or hides
+  the sidebar. Arrow keys browse the native outline without opening a note.
+  Click a file or press Return to open it. **⌘N** creates a note beside the
+  current file, or in the workspace when no file is open.
+- Double-click an editable paragraph, heading or simple list item, or press
+  **⌘E** to edit a visible block. **⌥↑ / ⌥↓** move between editable blocks;
+  **⌘Return** or **Esc** previews without saving. **⌘B / ⌘I** set bold or
+  italic for a selection or for subsequent typing. **⌥⌘E** opens raw Markdown.
+  Finish Korean input composition before saving or switching blocks.
+- Click a checkbox to change the draft. **⌘Z / ⇧⌘Z** undo/redo; **⌘S** saves
+  with a `.md.bak` backup and refuses external changes. **F2** renames only
+  the open, saved note; the dialog shows its full path. **⌘R** reloads.
+- If the original of a verified recovery draft is missing, keep editing. **⌘S**
+  exports to a *new* `.md` without replacing the original or detaching recovery.
+  Closing keeps the draft for the next launch.
+- Use the pin to keep the window on top, the half-circle to switch themes, or
+  the menu bar icon to show or hide the note. **⌘F** opens native Find.
+  Local raster images are embedded; tables display as text and Mermaid fences
+  as code. The Windows diagram renderer and enlarged image viewer are not ported.
+- `--read-only` disables note mutations; `--editor` starts in full source.
+  `--notes-dir` selects a workspace and `--state-file` overrides the state
+  location. Editable state and plaintext `inline-drafts/` normally live under
+  `~/Library/Application Support/Rusty Note/`. Uncommitted IME input is not
+  crash-durable.
 
 [macOS validation](docs/macos-validation.md)
 

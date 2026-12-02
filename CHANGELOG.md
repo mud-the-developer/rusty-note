@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.1 — macOS (Apple Silicon)
+
+- Browse a native folder outline with independent keyboard selection, workspace
+  switching and on-demand Quick Open by recent note, path or Korean initials.
+- Edit rendered text with native marked input and insertion-point emphasis;
+  move between editable blocks without saving the source.
+- Rename only the open note, validate external links at dispatch and export a
+  verified missing-original recovery draft without replacing or detaching it.
+- Use the original app artwork in the Dock and menu bar, with native toolbar symbols.
+
 ## 1.2.1 — Windows x64 portable
 
 - Restore the v1.0.1 pixel-art app and tray icons. The toolbar glyphs are unchanged.

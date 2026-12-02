@@ -118,8 +118,8 @@ pub fn save_markdown_copy(
     let recovery_root = session_directory
         .parent()
         .ok_or_else(|| io::Error::other("Missing recovery folder"))?;
-    // Both directories are canonical. Compare the ancestor at the root's
-    // depth just once, with the same Windows case rules as the original.
+    // Both directories are canonical. Also account for case/Unicode aliases on
+    // filesystems which preserve spelling without distinguishing those names.
     if let Some(levels) = parent
         .components()
         .count()
@@ -149,7 +149,69 @@ fn same_copy_path(a: &Path, b: &Path) -> io::Result<bool> {
     }
     Ok(comparison == CSTR_EQUAL)
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+fn same_copy_path(a: &Path, b: &Path) -> io::Result<bool> {
+    use std::{ffi::c_void, ptr};
+    type Ref = *const c_void;
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        fn CFStringCreateWithBytes(
+            allocator: Ref,
+            bytes: *const u8,
+            count: isize,
+            encoding: u32,
+            external: u8,
+        ) -> Ref;
+        fn CFStringCompare(a: Ref, b: Ref, flags: usize) -> isize;
+        fn CFRelease(value: Ref);
+    }
+    struct StringRef(Ref);
+    impl Drop for StringRef {
+        fn drop(&mut self) {
+            unsafe { CFRelease(self.0) }
+        }
+    }
+    fn string(path: &Path) -> io::Result<StringRef> {
+        let bytes = path.as_os_str().as_encoded_bytes();
+        // kCFStringEncodingUTF8. CF copies the bytes; reject unrepresentable paths.
+        let value = unsafe {
+            CFStringCreateWithBytes(
+                ptr::null(),
+                bytes.as_ptr(),
+                bytes.len() as isize,
+                0x08000100,
+                0,
+            )
+        };
+        if value.is_null() {
+            Err(io::Error::other("Cannot compare Markdown path identities"))
+        } else {
+            Ok(StringRef(value))
+        }
+    }
+    if a == b {
+        return Ok(true);
+    }
+    fn equivalent(a: &Path, b: &Path) -> io::Result<bool> {
+        let (a, b) = (string(a)?, string(b)?);
+        // kCFCompareCaseInsensitive | kCFCompareNonliteral (canonical equivalents).
+        Ok(unsafe { CFStringCompare(a.0, b.0, 1 | 16) } == 0)
+    }
+    if equivalent(a, b)? {
+        return Ok(true);
+    }
+    // The original was canonical at activation. Its folder may since have moved
+    // and been replaced with a link, even though the note itself is still missing.
+    if let (Some(parent), Some(name)) = (b.parent(), b.file_name()) {
+        match fs::canonicalize(parent) {
+            Ok(resolved) if resolved != parent => return equivalent(a, &resolved.join(name)),
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+#[cfg(not(any(windows, target_os = "macos")))]
 fn same_copy_path(a: &Path, b: &Path) -> io::Result<bool> {
     Ok(a == b)
 }
@@ -394,6 +456,27 @@ mod tests {
         }
         assert_eq!(fs::read_to_string(other).unwrap(), "untouched");
         assert_eq!(fs::read_to_string(backup).unwrap(), "before");
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn missing_original_and_recovery_roots_reject_unicode_case_and_moved_folder_aliases() {
+        use std::os::unix::fs::symlink;
+        let root = fs::canonicalize(test_root("copy-alias")).unwrap();
+        let protected = root.join("한글");
+        let session = protected.join("session");
+        fs::create_dir_all(&session).unwrap();
+        let alias = root.join("한글");
+        fs::create_dir_all(&alias).unwrap();
+        let old = root.join("old");
+        let new = root.join("new");
+        fs::create_dir(&new).unwrap();
+        symlink(&new, &old).unwrap();
+        let original = old.join("Café.md");
+        for path in [alias.join("copy.md"), new.join("CAFE\u{301}.MD")] {
+            assert!(save_markdown_copy(&original, &session, &path, "private").is_err());
+            assert!(!path.exists());
+        }
         fs::remove_dir_all(root).unwrap();
     }
     #[test]
