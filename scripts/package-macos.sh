@@ -8,6 +8,7 @@ version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -1)
 [[ -n "$version" ]] || { echo 'Could not read Cargo.toml version' >&2; exit 1; }
 binary=target/release/rusty-note
 [[ -x "$binary" ]] || { echo "Missing $binary; build the release binary first" >&2; exit 1; }
+python3 scripts/generate-notices.py
 
 out="${RUSTY_NOTE_PACKAGE_DIR:-$ROOT/out}"
 mkdir -p "$out"

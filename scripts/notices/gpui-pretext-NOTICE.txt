@@ -1,0 +1,17 @@
+gpui-pretext 0.6.2 — third-party Rust port of chenglou/pretext
+
+The published Rust crate declares the MIT license and names Pierre F. Aubert as
+its author. It contains no standalone license file. Its published manifest is at:
+https://docs.rs/crate/gpui-pretext/0.6.2/source/Cargo.toml
+
+The crate's recorded source revision is:
+https://github.com/pierreaubert/sotf/tree/a7b5b2d364ff157451e7346d66a4bbcfdde3101d/crates/gpui-toolkit/gpui-pretext
+The crate explicitly declares license = "MIT"; the surrounding application's
+license is not substituted for this crate's declaration.
+
+The crate README identifies it as a Rust port of chenglou/pretext. The original
+Pretext MIT license and its accompanying third-party notices are reproduced in
+the attached pretext-LICENSE.txt section, retrieved from this exact revision:
+https://github.com/chenglou/pretext/blob/0a27bbe0f109c689b0a2af2fb1d2e659ddabf5b8/LICENSE
+
+This is a third-party port, not an official Rust edition of the original library.

@@ -49,6 +49,13 @@ code; neither uses a browser, WebView, Electron or JavaScript.
 
 **Windows (x64):** [Rusty Note 1.2.1 portable ZIP](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.1/rusty-note-v1.2.1-windows-x64.zip) · [SHA256SUMS.txt](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.1/SHA256SUMS.txt).
 
+**Third-party notices (Windows and macOS):** For 1.2.1, use the updated
+[Windows notice](https://github.com/mud-the-developer/rusty-note/releases/download/v1.2.1/THIRD_PARTY_NOTICES.txt)
+or [macOS notice](https://github.com/mud-the-developer/rusty-note/releases/download/macos-v1.2.1/THIRD_PARTY_NOTICES.txt).
+For any [release](https://github.com/mud-the-developer/rusty-note/releases) with
+a separate `THIRD_PARTY_NOTICES.txt`, that file supersedes the bundled copy.
+Verify it against `SHA256SUMS-notices.txt`, not the application checksum.
+
 Compare the zip's SHA256 with `SHA256SUMS.txt`, extract it, and run `rusty-note.exe`.
 Windows 10/11 **x64**. No installer, autostart change or automatic updater.
 The zip includes the executable, this README and its icon, `LICENSE`, and
@@ -330,6 +337,11 @@ captures, editor/Save/recovery checks and actual idle CPU/memory/paint observati
 It never validates against user notes. Generated output stays in `target/` or `out/`.
 [Release validation](docs/v1-validation.md) · [Sidebar validation](docs/sidebar-validation.md) ·
 [Post-v1 plan](docs/v1-plan.md)
+
+After changing the version or `Cargo.lock`, run `python3 scripts/generate-notices.py`
+from the project root (Python 3.9 or later and Cargo). Both packagers regenerate
+the notices before copying them. The inventory includes all locked platforms,
+not just the dependencies compiled on the build machine.
 
 Windows `v*` tags rerun Cargo checks/build and publish the portable zip + SHA256SUMS.
 Normal non-v0 Windows tags are stable; v0 and hyphenated Windows tags are pre-releases. Downloaded

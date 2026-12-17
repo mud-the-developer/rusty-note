@@ -1,317 +1,336 @@
-THIRD-PARTY NOTICES - Rusty Note 1.1.0
+THIRD-PARTY NOTICES - Rusty Note 1.2.1
 
-Inventory: Cargo.lock non-development Windows x64 dependency graph, including
-build-time dependencies conservatively. The main project license is in LICENSE.
-Declared SPDX expressions are upstream metadata, not a new licensing grant.
-Upstream license, copyright and notice files follow. Identical texts are included
-once and referenced by section; all license files found for each package are listed.
-Cargo.lock SHA256: 33dbdd3c72ce7d587d97d3cd8faea51d339723fe1ad5cafbd758b9a1291433aa
+Distribution: Windows x64 and macOS (Apple Silicon or Intel).
+Inventory: all locked Cargo dependencies, including build tools and other
+targets. Not every package is linked into each binary. See LICENSE for Rusty Note.
+Declared licenses are upstream metadata, not a new licensing grant.
+Identical texts are included once and referenced by section.
+Cargo.lock SHA256 (LF): 85b57913205b8c937d13949c4e19a4e8a1264768e9767c3b9b1ae919fd335780
 
 aho-corasick 1.1.5
   Declared license: Unlicense OR MIT
   Source: https://crates.io/crates/aho-corasick/1.1.5
   COPYING -> [L001]
   LICENSE-MIT -> [L002]
+  UNLICENSE -> [L003]
 
 anyhow 1.0.104
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/anyhow/1.0.104
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 bitflags 2.13.2
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/bitflags/2.13.2
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L006]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L007]
 
 core_maths 0.1.1
   Declared license: MIT
   Source: https://crates.io/crates/core_maths/0.1.1
-  LICENSE -> [L007]
+  LICENSE -> [L008]
+
+fontconfig-parser 0.5.8
+  Declared license: MIT
+  Source: https://crates.io/crates/fontconfig-parser/0.5.8
+  LICENSE -> [L009]
 
 fontdb 0.23.0
   Declared license: MIT
   Source: https://crates.io/crates/fontdb/0.23.0
-  LICENSE -> [L008]
+  LICENSE -> [L010]
 
 getopts 0.2.24
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/getopts/0.2.24
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L006]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L007]
 
 gpui-pretext 0.6.2
   Declared license: MIT
   Source: https://crates.io/crates/gpui-pretext/0.6.2
-  upstream/gpui-pretext-NOTICE.txt -> [L009]
-  upstream/pretext-LICENSE.txt -> [L010]
+  upstream/gpui-pretext-NOTICE.txt -> [L011]
+  upstream/pretext-LICENSE.txt -> [L012]
 
 itoa 1.0.18
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/itoa/1.0.18
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 json5 1.3.2
   Declared license: MIT
   Source: https://crates.io/crates/json5/1.3.2
-  LICENSE -> [L011]
+  LICENSE -> [L013]
+
+libc 0.2.190
+  Declared license: MIT OR Apache-2.0
+  Source: https://crates.io/crates/libc/0.2.190
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L014]
 
 libm 0.2.16
   Declared license: MIT
   Source: https://crates.io/crates/libm/0.2.16
-  LICENSE.txt -> [L012]
+  LICENSE.txt -> [L015]
 
 log 0.4.34
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/log/0.4.34
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L006]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L007]
 
 memchr 2.8.3
   Declared license: Unlicense OR MIT
   Source: https://crates.io/crates/memchr/2.8.3
   COPYING -> [L001]
   LICENSE-MIT -> [L002]
+  UNLICENSE -> [L003]
 
 memmap2 0.9.11
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/memmap2/0.9.11
-  LICENSE-APACHE -> [L013]
-  LICENSE-MIT -> [L014]
+  LICENSE-APACHE -> [L016]
+  LICENSE-MIT -> [L017]
 
 mermaid-rs-renderer 0.3.1
   Declared license: MIT
   Source: https://crates.io/crates/mermaid-rs-renderer/0.3.1
-  LICENSE -> [L015]
+  LICENSE -> [L018]
 
 once_cell 1.21.4
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/once_cell/1.21.4
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L005]
 
 proc-macro2 1.0.107
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/proc-macro2/1.0.107
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 pulldown-cmark 0.13.4
   Declared license: MIT
   Source: https://crates.io/crates/pulldown-cmark/0.13.4
-  LICENSE -> [L016]
+  LICENSE -> [L019]
 
 pulldown-cmark-escape 0.11.0
   Declared license: MIT
   Source: https://crates.io/crates/pulldown-cmark-escape/0.11.0
-  LICENSE -> [L016]
+  LICENSE -> [L019]
 
 pulldown-cmark-to-cmark 23.0.0
   Declared license: Apache-2.0
   Source: https://crates.io/crates/pulldown-cmark-to-cmark/23.0.0
-  LICENSE-APACHE -> [L017]
+  LICENSE-APACHE -> [L020]
 
 quote 1.0.47
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/quote/1.0.47
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 regex 1.13.1
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/regex/1.13.1
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L006]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L007]
 
 regex-automata 0.4.18
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/regex-automata/0.4.18
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L006]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L007]
 
 regex-syntax 0.8.11
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/regex-syntax/0.8.11
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L006]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L007]
+
+roxmltree 0.20.0
+  Declared license: MIT OR Apache-2.0
+  Source: https://crates.io/crates/roxmltree/0.20.0
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L021]
 
 serde 1.0.229
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/serde/1.0.229
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 serde_core 1.0.229
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/serde_core/1.0.229
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 serde_derive 1.0.229
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/serde_derive/1.0.229
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 serde_json 1.0.154
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/serde_json/1.0.154
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 slotmap 1.1.1
   Declared license: Zlib
   Source: https://crates.io/crates/slotmap/1.1.1
-  LICENSE -> [L018]
+  LICENSE -> [L022]
 
 syn 2.0.119
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/syn/2.0.119
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 syn 3.0.9
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/syn/3.0.9
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 thiserror 2.0.21
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/thiserror/2.0.21
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 thiserror-impl 2.0.21
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/thiserror-impl/2.0.21
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
 
 tinyvec 1.13.3
   Declared license: Zlib OR Apache-2.0 OR MIT
   Source: https://crates.io/crates/tinyvec/1.13.3
-  LICENSE-APACHE.md -> [L019]
-  LICENSE-MIT.md -> [L020]
-  LICENSE-ZLIB.md -> [L021]
+  LICENSE-APACHE.md -> [L023]
+  LICENSE-MIT.md -> [L024]
+  LICENSE-ZLIB.md -> [L025]
 
 ttf-parser 0.25.1
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/ttf-parser/0.25.1
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L022]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L026]
 
 ucd-trie 0.1.7
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/ucd-trie/0.1.7
-  LICENSE-APACHE -> [L005]
+  LICENSE-APACHE -> [L006]
   LICENSE-MIT -> [L002]
 
 unicase 2.10.0
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/unicase/2.10.0
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L023]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L027]
 
 unicode-ident 1.0.27
   Declared license: (MIT OR Apache-2.0) AND Unicode-3.0
   Source: https://crates.io/crates/unicode-ident/1.0.27
-  LICENSE-APACHE -> [L003]
-  LICENSE-MIT -> [L004]
-  LICENSE-UNICODE -> [L024]
+  LICENSE-APACHE -> [L004]
+  LICENSE-MIT -> [L005]
+  LICENSE-UNICODE -> [L028]
 
 unicode-segmentation 1.13.3
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/unicode-segmentation/1.13.3
-  COPYRIGHT -> [L025]
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L026]
+  COPYRIGHT -> [L029]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L030]
 
 unicode-width 0.2.2
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/unicode-width/0.2.2
-  COPYRIGHT -> [L025]
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L026]
+  COPYRIGHT -> [L029]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L030]
 
 version_check 0.9.5
   Declared license: MIT/Apache-2.0
   Source: https://crates.io/crates/version_check/0.9.5
-  LICENSE-APACHE -> [L005]
-  LICENSE-MIT -> [L027]
+  LICENSE-APACHE -> [L006]
+  LICENSE-MIT -> [L031]
 
 windows 0.62.2
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows/0.62.2
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-collections 0.3.2
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-collections/0.3.2
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-core 0.62.2
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-core/0.62.2
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-future 0.3.2
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-future/0.3.2
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-implement 0.60.2
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-implement/0.60.2
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-interface 0.59.3
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-interface/0.59.3
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-link 0.2.1
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-link/0.2.1
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-numerics 0.3.1
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-numerics/0.3.1
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-result 0.4.1
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-result/0.4.1
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-strings 0.5.1
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-strings/0.5.1
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 windows-threading 0.2.1
   Declared license: MIT OR Apache-2.0
   Source: https://crates.io/crates/windows-threading/0.2.1
-  license-apache-2.0 -> [L028]
-  license-mit -> [L029]
+  license-apache-2.0 -> [L032]
+  license-mit -> [L033]
 
 zmij 1.0.23
   Declared license: MIT
   Source: https://crates.io/crates/zmij/1.0.23
-  LICENSE-MIT -> [L004]
+  LICENSE-MIT -> [L005]
 
 ==============================================================================
 [L001]
@@ -347,6 +366,34 @@ THE SOFTWARE.
 
 ==============================================================================
 [L003]
+==============================================================================
+This is free and unencumbered software released into the public domain.
+
+Anyone is free to copy, modify, publish, use, compile, sell, or
+distribute this software, either in source code form or as a compiled
+binary, for any purpose, commercial or non-commercial, and by any
+means.
+
+In jurisdictions that recognize copyright laws, the author or authors
+of this software dedicate any and all copyright interest in the
+software to the public domain. We make this dedication for the benefit
+of the public at large and to the detriment of our heirs and
+successors. We intend this dedication to be an overt act of
+relinquishment in perpetuity of all present and future rights to this
+software under copyright law.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS BE LIABLE FOR ANY CLAIM, DAMAGES OR
+OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
+ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+OTHER DEALINGS IN THE SOFTWARE.
+
+For more information, please refer to <http://unlicense.org/>
+
+==============================================================================
+[L004]
 ==============================================================================
                               Apache License
                         Version 2.0, January 2004
@@ -526,7 +573,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ==============================================================================
-[L004]
+[L005]
 ==============================================================================
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -553,7 +600,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[L005]
+[L006]
 ==============================================================================
                               Apache License
                         Version 2.0, January 2004
@@ -758,7 +805,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[L006]
+[L007]
 ==============================================================================
 Copyright (c) 2014 The Rust Project Developers
 
@@ -787,7 +834,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[L007]
+[L008]
 ==============================================================================
 MIT License
 
@@ -812,7 +859,32 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[L008]
+[L009]
+==============================================================================
+MIT License
+
+Copyright (c) 2021 Riey
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+[L010]
 ==============================================================================
 The MIT License (MIT)
 
@@ -837,7 +909,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[L009]
+[L011]
 ==============================================================================
 gpui-pretext 0.6.2 — third-party Rust port of chenglou/pretext
 
@@ -858,7 +930,7 @@ https://github.com/chenglou/pretext/blob/0a27bbe0f109c689b0a2af2fb1d2e659ddabf5b
 This is a third-party port, not an official Rust edition of the original library.
 
 ==============================================================================
-[L010]
+[L012]
 ==============================================================================
 MIT License
 
@@ -1091,7 +1163,7 @@ All trademarks and registered trademarks mentioned herein are the
 property of their respective owners.
 
 ==============================================================================
-[L011]
+[L013]
 ==============================================================================
 MIT License
 
@@ -1116,7 +1188,36 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[L012]
+[L014]
+==============================================================================
+Copyright (c) The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[L015]
 ==============================================================================
 rust-lang/libm as a whole is available for use under the MIT license:
 
@@ -1378,7 +1479,7 @@ have been licensed under extremely permissive terms.
 Copyright notices are retained in src/* files where relevant.
 
 ==============================================================================
-[L013]
+[L016]
 ==============================================================================
                               Apache License
                         Version 2.0, January 2004
@@ -1583,7 +1684,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[L014]
+[L017]
 ==============================================================================
 Copyright (c) 2020 Yevhenii Reizner
 Copyright (c) 2015 Dan Burkert
@@ -1613,7 +1714,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[L015]
+[L018]
 ==============================================================================
 MIT License
 
@@ -1638,7 +1739,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[L016]
+[L019]
 ==============================================================================
 The MIT License
 
@@ -1663,7 +1764,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[L017]
+[L020]
 ==============================================================================
                                  Apache License
                            Version 2.0, January 2004
@@ -1868,7 +1969,32 @@ THE SOFTWARE.
    limitations under the License.
 
 ==============================================================================
-[L018]
+[L021]
+==============================================================================
+The MIT License (MIT)
+
+Copyright (c) 2018 Yevhenii Reizner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+[L022]
 ==============================================================================
 Copyright (c) 2021 Orson Peters <orsonpeters@gmail.com>
 
@@ -1891,7 +2017,7 @@ the following restrictions:
  3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
-[L019]
+[L023]
 ==============================================================================
 
                                  Apache License
@@ -2097,7 +2223,7 @@ the following restrictions:
    limitations under the License.
 
 ==============================================================================
-[L020]
+[L024]
 ==============================================================================
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 
@@ -2106,7 +2232,7 @@ The above copyright notice and this permission notice shall be included in all c
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[L021]
+[L025]
 ==============================================================================
 Copyright (c) 2019 Daniel "Lokathor" Gee.
 
@@ -2121,7 +2247,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
-[L022]
+[L026]
 ==============================================================================
 Copyright (c) 2018 Yevhenii Reizner
 
@@ -2144,7 +2270,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[L023]
+[L027]
 ==============================================================================
 Copyright (c) 2014-2026 Sean McArthur
 
@@ -2167,7 +2293,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[L024]
+[L028]
 ==============================================================================
 UNICODE LICENSE V3
 
@@ -2210,7 +2336,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ==============================================================================
-[L025]
+[L029]
 ==============================================================================
 Licensed under the Apache License, Version 2.0
 <LICENSE-APACHE or
@@ -2221,7 +2347,7 @@ notice may not be copied, modified, or distributed except
 according to those terms.
 
 ==============================================================================
-[L026]
+[L030]
 ==============================================================================
 Copyright (c) 2015 The Rust Project Developers
 
@@ -2250,7 +2376,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[L027]
+[L031]
 ==============================================================================
 The MIT License (MIT)
 Copyright (c) 2017-2018 Sergio Benitez
@@ -2273,7 +2399,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[L028]
+[L032]
 ==============================================================================
                                  Apache License
                            Version 2.0, January 2004
@@ -2478,7 +2604,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
    limitations under the License.
 
 ==============================================================================
-[L029]
+[L033]
 ==============================================================================
     MIT License
 

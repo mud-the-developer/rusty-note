@@ -16,6 +16,8 @@ jobs:
       - run: cargo test --locked
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo build --locked --release
+      - name: Generate notices for the locked dependencies
+        run: python scripts/generate-notices.py
       - name: Package portable Windows x64 release
         shell: pwsh
         run: |
