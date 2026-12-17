@@ -5,7 +5,7 @@ Inventory: all locked Cargo dependencies, including build tools and other
 targets. Not every package is linked into each binary. See LICENSE for Rusty Note.
 Declared licenses are upstream metadata, not a new licensing grant.
 Identical texts are included once and referenced by section.
-Cargo.lock SHA256 (LF): 85b57913205b8c937d13949c4e19a4e8a1264768e9767c3b9b1ae919fd335780
+Cargo.lock SHA256 (LF): b968829d9af5b7a00c78345dfb65412a84c83e8120c060127387d2dc1cad7fdc
 
 aho-corasick 1.1.5
   Declared license: Unlicense OR MIT
@@ -111,9 +111,9 @@ proc-macro2 1.0.107
   LICENSE-APACHE -> [L004]
   LICENSE-MIT -> [L005]
 
-pulldown-cmark 0.13.4
+pulldown-cmark 0.13.6
   Declared license: MIT
-  Source: https://crates.io/crates/pulldown-cmark/0.13.4
+  Source: https://crates.io/crates/pulldown-cmark/0.13.6
   LICENSE -> [L019]
 
 pulldown-cmark-escape 0.11.0
@@ -174,9 +174,9 @@ serde_derive 1.0.229
   LICENSE-APACHE -> [L004]
   LICENSE-MIT -> [L005]
 
-serde_json 1.0.154
+serde_json 1.0.157
   Declared license: MIT OR Apache-2.0
-  Source: https://crates.io/crates/serde_json/1.0.154
+  Source: https://crates.io/crates/serde_json/1.0.157
   LICENSE-APACHE -> [L004]
   LICENSE-MIT -> [L005]
 
