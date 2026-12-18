@@ -54,8 +54,8 @@ with rectangle, rounded, or diamond nodes, solid directed edges, and admitted la
 enter the native bounded flow layout. DirectWrite measures every displayed label.
 Unsupported directives, HTML/styles, cycles, subgraphs, other diagram types, and
 layouts that do not fit or collide remain searchable literal code; the source is
-never edited. An admission allowlist precedes `mermaid-rs-renderer` 0.3.1 parsing;
-its upstream font metrics, layout and rendering are not used. Preparation and cache budgets bound
+never edited. An admission allowlist precedes `mermaid-rs-parser` parsing;
+only DirectWrite supplies font metrics. Preparation and cache budgets bound
 work per scene/document. Search and scrolling reuse cached geometry, and idle has
 no Mermaid timer or unconditional remeasurement/render loop.
 Images keep aspect ratio inside bounded card boxes. Device-loss/cache lifetime

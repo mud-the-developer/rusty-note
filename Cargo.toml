@@ -11,8 +11,8 @@ rust-version = "1.95"
 gpui-pretext = "=0.6.2"
 pulldown-cmark = "0.13.6"
 pulldown-cmark-to-cmark = "=23.0.0"
-# Parser only: never call upstream layout/render (non-DirectWrite metrics).
-mermaid-rs-renderer = { version = "=0.3.1", default-features = false }
+# Parse the admitted flowchart subset without pulling in another font stack.
+mermaid-rs-parser = "=0.1.0"
 regex = "1.12"
 unicode-segmentation = "1.13"
 serde = { version = "1", features = ["derive"] }

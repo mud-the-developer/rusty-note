@@ -1,6 +1,6 @@
 //! Bounded Mermaid admission + upstream parser only. Never use upstream layout,
 //! font metrics, SVG, or rendering. Unknown syntax must not be silently discarded.
-use mermaid_rs_renderer::{DiagramKind, Direction, EdgeStyle, NodeShape, parse_mermaid_strict};
+use mermaid_rs_parser::{DiagramKind, Direction, EdgeStyle, NodeShape, parse_mermaid};
 use regex::Regex;
 use std::sync::OnceLock;
 
@@ -83,8 +83,8 @@ fn statement_pattern() -> &'static Regex {
         let label = format!(r#"(?:{plain}|"{plain}")"#);
         let node =
             format!(r"[A-Za-z_][A-Za-z0-9_]{{0,31}}(?:\[{label}\]|\({label}\)|\{{{label}\}})?");
-        // One labelled edge, or an unlabelled chain. Labelled chains are not
-        // admitted: upstream 0.3.1 can partially consume them.
+        // One labelled edge, or an unlabelled chain. Labelled chains can be
+        // partially consumed by the parser.
         Regex::new(&format!(
             r"\A(?:{node}(?:[ \t]*-->[ \t]*{node})*|{node}[ \t]*-->\|{plain}\|[ \t]*{node})\z"
         ))
@@ -146,7 +146,7 @@ fn parse(source: &str) -> Option<Diagram> {
     if count == 0 || arrows > MAX_EDGES {
         return None;
     }
-    let parsed = parse_mermaid_strict(source).ok()?;
+    let parsed = parse_mermaid(source).ok()?;
     let graph = parsed.graph;
     if parsed.init_config.is_some()
         || graph.kind != DiagramKind::Flowchart
